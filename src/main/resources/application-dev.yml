@@ -1,0 +1,13 @@
+spring:
+  datasource:
+    url: jdbc:mysql://localhost:3307/ride_dispatch?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&forceConnectionTimeZoneToSession=true
+    password: ${DB_PASSWORD:123456}
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+# 打印 SQL：把 mapper 包的日志级别调到 debug
+logging:
+  level:
+    com.caojie.ridedispatch.mapper: debug
