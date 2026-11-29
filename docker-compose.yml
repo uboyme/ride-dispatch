@@ -1,0 +1,53 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      # 密码从 .env 读取；没设置就直接报错，不让启动
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?请在 .env 文件中设置 DB_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --default-time-zone=+08:00     # 数据库也用北京时间，吸取时区事故的教训
+      - --performance-schema=OFF       # 关掉性能监控（实测内存从 466MB 降到 197MB）
+    volumes:
+      - mysql-data:/var/lib/mysql                                     # 数据持久化
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro   # 第一次启动自动建表
+    healthcheck:
+      # 用 127.0.0.1 走 TCP 检查，确保 MySQL 真正对外可用了
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 512m
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+
+  app:
+    build: .
+    image: ride-dispatch
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy   # 等 MySQL 健康检查通过再启动
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_PASSWORD: ${DB_PASSWORD}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      # JVM 按容器内存上限的 75% 分配堆内存（512M × 75% ≈ 384M）
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+    ports:
+      - "8080:8080"
+    mem_limit: 512m
+
+volumes:
+  mysql-data:

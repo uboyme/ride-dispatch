@@ -2,9 +2,9 @@
 
 网约车派单系统（Spring Boot 4 + MySQL + Redis GEO）。这份文档记录每一次迭代：做了什么、为什么这样做、怎么验证。最新的记录在最前面。
 
-## 当前状态（2026-11-28）
+## 当前状态（2026-11-29）
 
-**阶段**：v1 核心流程（目标 12/1 前上线）。业务逻辑、异常体系、接口文档、司机模拟器已完成，剩下部署和 README。
+**阶段**：v1 核心流程（目标 12/1 前上线）。业务逻辑、异常体系、接口文档、司机模拟器、Docker 部署（本地验证）已完成，剩下上云服务器和 README。
 
 - [x] 司机上线、下线、位置上报（Redis GEO）
 - [x] 下单 + 贪心派单
@@ -19,12 +19,75 @@
 - [x] 修复数据库连接时区（见 2026-11-27 记录）
 - [x] 接口文档（springdoc-openapi，访问 `/swagger-ui.html`）
 - [x] 司机模拟器（`src/test/java/.../simulator/DriverSimulator.java`）
+- [x] 多环境配置（dev / prod）
+- [x] Docker 部署：分层镜像 + Docker Compose 编排，本地一条命令拉起（见 2026-11-29 记录）
 - [ ] 部署到云服务器
 - [ ] README
 
 ---
 
 ## 迭代记录
+
+### 2026-11-29 Docker 部署（本地验证）
+
+把应用、MySQL、Redis 用 Docker Compose 编排在一起，任何装了 Docker 的机器上，`docker compose up -d --build` 一条命令拉起整套环境。本次在本地完成并验证，换到云服务器上步骤相同。
+
+| 修改 | 文件 |
+|---|---|
+| 配置拆成公共 + 两个环境：dev 连本地、打印 SQL；prod 地址和密码从环境变量读取、默认关闭 Swagger | `application.yml`、新增 `application-dev.yml`、`application-prod.yml` |
+| 应用镜像：多阶段构建 + Spring Boot 分层 jar | 新增 `Dockerfile`、`.dockerignore`、`docker/maven-settings.xml`（阿里云 Maven 镜像） |
+| 三个服务的编排：健康检查、启动顺序、自动建表、数据持久化、内存上限 | 新增 `docker-compose.yml` |
+| 密码放在不提交的 `.env` 里，提交一个示例文件说明要配哪些变量 | 新增 `.env.example`，`.gitignore` 和 `.dockerignore` 忽略 `.env` |
+
+**设计说明**
+
+- **多环境配置**：`application.yml` 放公共配置并默认激活 dev，各环境不同的部分写在 `application-{环境}.yml` 里覆盖。容器里用环境变量 `SPRING_PROFILES_ACTIVE=prod` 切换（宽松绑定：大写转小写，下划线转点）。
+- **prod 的密码故意不给默认值**：`${DB_PASSWORD}` 没传就启动失败（fail fast），不会带着弱密码悄悄跑起来。
+- **Swagger 做成开关**：生产环境应该关闭，但我们的服务器是给面试官看的演示环境，需要打开。prod 默认关，`.env` 里设 `SWAGGER_ENABLED=true` 打开。
+- **打印 SQL 改为调日志级别**：原来的 `log-impl: StdOutImpl` 直接 `System.out` 输出，绕过日志框架，没法按环境开关。现在 dev 把 mapper 包的日志级别设为 debug，prod 不设。
+- **多阶段构建**：编译阶段用 Maven + JDK 镜像，运行阶段只用 JRE 镜像，最终镜像里没有构建工具和源码。依赖下载用 `--mount=type=cache` 缓存，重新构建不用重新下载。
+- **分层 jar**：Spring Boot 把 jar 拆成依赖、启动器、快照依赖、业务代码 4 层，按变化频率从低到高复制。改代码时依赖层直接用缓存，只重新构建最上面几百 KB 的业务代码层（原理见"问题分析笔记"）。
+- **容器时区**：镜像里设 `TZ=Asia/Shanghai`，MySQL 启动参数加 `--default-time-zone=+08:00`。吸取 11-27 时区事故的教训，Java 和数据库两边都是北京时间。
+- **MySQL、Redis 不暴露端口**：三个容器在 compose 自动创建的网络里，应用用服务名 `mysql`、`redis` 访问它们。对外只开放应用的 8080，外网碰不到数据库。
+- **启动顺序**：应用通过 `depends_on` + `condition: service_healthy`，等 MySQL 和 Redis 健康检查通过后再启动。MySQL 的健康检查用 `127.0.0.1` 走 TCP：首次初始化时 MySQL 会先起一个不监听网络的临时实例来执行建表脚本，走 socket 检查会过早判定为可用。
+- **Redis 不开持久化**：Redis 里只有空闲司机的位置，是可以重建的派生数据。重启清空后，司机下次上报位置时会自动加回 GEO。
+- **内存控制**（按 2G 服务器规划）：每个容器设 `mem_limit`；JVM 用 `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75` 按容器上限的 75% 分配堆内存（不设的话 JVM 按能看到的整机内存的 1/4 分配）；MySQL 关闭 `performance_schema`。
+- **建表**：`sql/schema.sql` 挂载到 MySQL 的初始化目录，**只在数据目录为空时（第一次启动）执行一次**。以后改表结构，已有数据库仍要按"数据库变更记录"手动执行 ALTER。
+
+**验证结果**（本地 Docker Desktop，模拟器 10 个司机跑 2 分钟）
+
+```
+下单 59｜接单 51｜接单失败 0｜拒单 8｜不理 12｜完成 51｜重新上线 9｜出错 0
+```
+
+| 检查项 | 结果 |
+|---|---|
+| 启动 | `docker compose ps` 三个服务运行中，MySQL 和 Redis 为 healthy；日志显示 profile 为 prod、`Picked up JAVA_TOOL_OPTIONS` |
+| 时区 | 应用日志、`created_at`、`dispatched_at` 都是北京时间；派单时间和下单时间在同一秒 |
+| 重复派单 | "同一司机同时有多单在进行"查询结果为空 |
+| 系统取消 | 只有模拟结束前最后几单（结束后再没有司机响应）在 5 分钟后被系统取消，没有误取消 |
+| 持久化 | `docker compose down` 再 `up` 后，司机 10 个、订单 59 个都还在 |
+| Swagger 开关 | `.env` 里 `SWAGGER_ENABLED` 改为 false 后打不开，改回 true 恢复 |
+
+**内存实测**（`docker stats`）
+
+| 容器 | 空闲 | 模拟器运行时峰值 | 上限 |
+|---|---|---|---|
+| 应用 | 约 250MB | 约 310MB | 512MB |
+| MySQL | 约 200MB | 约 220MB | 512MB |
+| Redis | 约 5MB | 约 5MB | 128MB |
+
+对比：原来本地开发用的 MySQL 容器（默认配置）占 466MB，compose 里关闭 `performance_schema` 后是 197MB。三个容器峰值合计约 540MB，加上系统本身，在 2G 服务器上大约用到 1G。
+
+**运行方式**
+
+```bash
+cp .env.example .env              # 然后把 DB_PASSWORD 改成自己的密码
+docker compose up -d --build      # 构建并启动
+docker compose ps                 # 查看状态
+docker compose logs -f app        # 查看应用日志
+docker compose down               # 停止（数据保留）；加 -v 会连数据一起删除
+```
 
 ### 2026-11-28 司机模拟器
 
@@ -248,6 +311,9 @@
 | 订单状态值用 10、20、30 | 以后在中间插入新状态时还有空位 |
 | 取消只有一个"已取消"状态，取消方和原因用字段记录 | 避免状态数量爆炸 |
 | 派单逻辑独立成 `DispatchService` | 让调用经过 Spring 代理，事务生效 |
+| 用 Docker Compose 部署 | 环境写在文件里、提交到 Git，本地和服务器跑的是同一套镜像；换服务器只需 `git clone` + `docker compose up` |
+| MySQL、Redis 只在容器网络内可见，不映射端口 | 只有应用需要访问它们，对外只开放 8080 |
+| Redis 不开持久化 | 只存可重建的派生数据（空闲司机位置），司机上报位置时自动补回 |
 
 ---
 
@@ -329,6 +395,51 @@ Spring 的 `@Transactional` 靠**代理**实现：外部调用先经过代理，
 
 **4xx 还是 5xx 的判断标准**：用户改一下请求就能成功，是 4xx；用户什么都改不了，是 5xx。
 
+### Docker 镜像分层：为什么要把 jar 拆开
+
+**镜像是一层一层叠出来的**：Dockerfile 里每条 `FROM`、`COPY`、`RUN` 生成一层。重新构建时，Docker 从下往上逐层检查输入有没有变：没变就直接用缓存（输出显示 `CACHED`）；某一层变了，**它和它上面的所有层都要重新构建**，因为上层是叠在下层之上的。所以原则是：**不常变的放下面，经常变的放上面**。
+
+**整个 jar 作为一层的问题**：jar 大约 60MB，其中第三方依赖约 59.5MB，我们自己的代码只有约 0.5MB。对 Docker 来说 jar 是一个文件，改一行代码 jar 就变了，60MB 这一层整个作废。
+
+**分层之后**：Spring Boot 把 jar 拆成 `dependencies`、`spring-boot-loader`、`snapshot-dependencies`、`application` 四个目录，每个目录单独 `COPY` 成一层。改代码时只有最上面的 `application` 层变化，下面的依赖层直接用缓存。四条 `COPY` 的顺序不能乱，否则分层就白分了。
+
+**好处**：
+
+| | 整个 jar 一层 | 分层 |
+|---|---|---|
+| 重新构建 | 重新生成 60MB 的层 | 只重新生成 0.5MB 的层 |
+| 服务器拉取新版本 | 下载 60MB（3M 带宽约 3 分钟） | 下载 0.5MB，其余层服务器上已有 |
+| 磁盘 | 每个版本各存一份依赖 | 所有版本共用一份依赖层 |
+
+**验证**：改一行代码后重新 `docker build`，依赖层那一步显示 `CACHED`。
+
+### 容器里的 localhost 不是宿主机
+
+在容器里，`localhost` 指的是**容器自己**。所以：
+
+- 单独 `docker run` 应用、想连宿主机上的 MySQL 时，地址要写 `host.docker.internal`（Docker Desktop 提供的特殊地址，指向宿主机），端口写宿主机映射出来的 3307。
+- 在 compose 里，容器之间用**服务名**互相访问（`mysql`、`redis`），端口用容器内部的原始端口（3306），而不是映射到宿主机的端口。
+
+### 有了条件更新，为什么还要用 SQL 校验"没有重复派单"
+
+条件更新只保证"抢司机"这一步：同一时刻只有一个订单能把司机从空闲改成已派单。但"一个司机最多一个进行中的订单"要靠**所有状态转换一起保证**：拒单、取消、完成、超时都会改变司机状态，任何一条路径错误地把还有订单的司机放回空闲，他就会被再派一单，而抢司机那一步的条件更新完全正常。
+
+所以每次压测后，直接查最终数据有没有违反规则（不变量）：
+
+```sql
+SELECT driver_id, COUNT(*) AS c FROM ride_order
+WHERE status IN (20, 30, 40, 50, 60)
+GROUP BY driver_id HAVING c > 1;   -- 应该为空
+```
+
+**机制负责防止出错，校验负责发现出错**，就像银行转账有事务，每天仍然要对账。v3 的 Redis 与 MySQL 对账是同一个思路。面试被问"怎么保证不重复派单"时，"用了条件更新 + 每次压测后用 SQL 校验，结果一直为空"比只说机制更有说服力。
+
+### `.gitignore` 对已经被跟踪的文件不生效
+
+这次提交前，`git status` 显示 `.env`（存放数据库密码）已经在暂存区里，尽管 `.gitignore` 里已经写了 `.env`。原因是 IDEA 新建文件时自动执行了 `git add`，发生在写 `.gitignore` 之前。**`.gitignore` 只对还没被 Git 跟踪的文件起作用**，一个文件一旦被 add 或提交过，就不受它管了。
+
+处理：还没提交时用 `git restore --staged .env` 撤出暂存区；已经提交过的文件用 `git rm --cached .env`。可以用 `git check-ignore -v .env` 确认忽略规则生效。如果密码已经推送到 GitHub，删除文件不够（历史记录里还在），必须修改密码。**提交前看一眼 `git status`** 是最简单的防线。
+
 ---
 
 ## 已知问题
@@ -338,8 +449,8 @@ Spring 的 `@Transactional` 靠**代理**实现：外部调用先经过代理，
 | 接口参数里的 `driverId`、`passengerId` 由请求自己传，可以冒充别人 | v4 做鉴权时改为从登录凭证解析 |
 | 司机一次接单超时就被设为离线，太严格（测试中发现：错过一单就要重新上线） | 改为连续超时 N 次才下线，司机表加"连续超时次数"字段，接单时清零 |
 | 超时没响应和主动拒单一样，司机会被这一单**永久排除**（测试中发现：张三超时后重新上线，附近只有他一个司机，订单却一直派不到他，最后被系统取消） | 区分两种情况：主动拒单永久排除；超时只排除一段时间（如 2 分钟），或者只在有其他司机时才排除 |
-| 接口文档会暴露全部接口 | 部署时在生产环境配置里关闭（`springdoc.api-docs.enabled: false`、`springdoc.swagger-ui.enabled: false`） |
-| SQL 日志现在是手动注释掉的，调试时要来回改配置 | 部署时引入 Spring Profile：开发环境开启 SQL 日志，生产环境关闭 |
+| 乘客下单没有幂等保护：连点两次"叫车"会生成两个订单、派出两个司机 | v2 处理。候选方案：同一乘客有进行中的订单时拒绝再下单；请求带唯一请求号；Redis 短时间去重 |
+| 应用容器以 root 用户运行 | 安全加固时在 Dockerfile 里创建普通用户，用 `USER` 切换 |
 | 模拟器里一个司机遇到任何异常（比如一次网络超时），整个司机线程就结束了 | v2 扩大规模前，把 try-catch 挪进循环里面：单次失败只跳过这一轮 |
 | 司机端靠轮询获取新订单，司机多时会产生大量无效查询 | v2 压测观察实际压力，必要时改为服务端推送 |
 | 定时任务拿数据库生成的 `created_at` 和 Java 的当前时间比较，依赖两边时钟一致 | 改为在 SQL 里用数据库的 `NOW()` 比较，可以和 v3 延迟消息改造一起做 |
