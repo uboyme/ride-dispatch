@@ -8,7 +8,7 @@ services:
       TZ: Asia/Shanghai
     command:
       - --default-time-zone=+08:00     # 数据库也用北京时间，吸取时区事故的教训
-      - --performance-schema=OFF       # 关掉性能监控，省一两百 MB 内存
+      - --performance-schema=OFF       # 关掉性能监控（实测内存从 466MB 降到 197MB）
     volumes:
       - mysql-data:/var/lib/mysql                                     # 数据持久化
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro   # 第一次启动自动建表
