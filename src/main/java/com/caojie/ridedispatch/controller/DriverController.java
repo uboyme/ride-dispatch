@@ -1,18 +1,16 @@
 package com.caojie.ridedispatch.controller;
 
 import com.caojie.ridedispatch.common.Result;
+import com.caojie.ridedispatch.dto.CreateDriverRequest;
+import com.caojie.ridedispatch.dto.LocationRequest;
 import com.caojie.ridedispatch.entity.Driver;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.service.DriverService;
 import com.caojie.ridedispatch.service.OrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.DecimalMax;
-import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -24,19 +22,9 @@ public class DriverController {
     private final DriverService driverService;
     private final OrderService orderService;
 
-    public record LocationRequest(
-            @Schema(description = "经度", example = "116.397")
-            @NotNull(message = "不能为空")
-            @DecimalMin(value = "-180", message = "必须在 -180 到 180 之间")
-            @DecimalMax(value = "180", message = "必须在 -180 到 180 之间") Double lng,
-            @Schema(description = "纬度", example = "39.908")
-            @NotNull(message = "不能为空")
-            @DecimalMin(value = "-90", message = "必须在 -90 到 90 之间")
-            @DecimalMax(value = "90", message = "必须在 -90 到 90 之间") Double lat) {}
-
     @Operation(summary = "新增司机", description = "新司机默认离线，需要调用上线接口才能接单")
     @PostMapping
-    public Result<Driver> create(@Valid @RequestBody DriverService.CreateDriverRequest req) {
+    public Result<Driver> create(@Valid @RequestBody CreateDriverRequest req) {
         return Result.ok(driverService.create(req));
     }
 
