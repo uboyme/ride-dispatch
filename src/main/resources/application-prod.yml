@@ -14,3 +14,7 @@ springdoc:
     enabled: ${SWAGGER_ENABLED:false}
   swagger-ui:
     enabled: ${SWAGGER_ENABLED:false}
+
+management:
+  server:
+    port: 8081   # 监控接口用单独的端口

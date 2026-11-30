@@ -23,3 +23,13 @@ ride-dispatch:
   dispatch-give-up-minutes: 5
   # 定时扫描间隔（毫秒），上一轮结束后再等这么久
   scan-interval-ms: 5000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus   # 只开放这三个，其他端点不对外
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true            # 记录耗时分布，后面才能算 P99
