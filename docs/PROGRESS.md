@@ -4,7 +4,7 @@
 
 ## 当前状态（2026-11-30）
 
-**阶段**：v1 核心流程（目标 12/1 前上线）。业务逻辑、异常体系、接口文档、司机模拟器、Docker 部署（本地验证）、README 已完成，剩下上云服务器。
+**阶段**：**v1 已上线**（2026-11-30，阿里云 ECS）。下一阶段 v2：压测与性能优化。
 
 - [x] 司机上线、下线、位置上报（Redis GEO）
 - [x] 下单 + 贪心派单
@@ -21,13 +21,64 @@
 - [x] 司机模拟器（`src/test/java/.../simulator/DriverSimulator.java`）
 - [x] 多环境配置（dev / prod）
 - [x] Docker 部署：分层镜像 + Docker Compose 编排，本地一条命令拉起（见 2026-11-29 记录）
-- [ ] 部署到云服务器
+- [x] 部署到云服务器（阿里云 ECS 2 核 2G，见 2026-11-30 记录）
 - [x] README
 - [x] 请求对象统一放进 `dto` 包
 
 ---
 
 ## 迭代记录
+
+### 2026-11-30 部署到云服务器，v1 上线
+
+在阿里云 ECS 上用 Docker Compose 部署，外网可以打开 Swagger 接口文档。
+
+**服务器**
+
+| 项目 | 配置 |
+|---|---|
+| 规格 | 经济型 e，2 vCPU、2 GiB（系统可用约 1.7 GiB）、40 GiB ESSD Entry |
+| 网络 | 3 Mbps 固定带宽，华东 2（上海） |
+| 系统 | Ubuntu 22.04.5 LTS，购买时开启"内存优化"，自带 4 GiB Swap |
+| 费用 | 99 元/年 |
+
+**部署步骤**（以后换服务器照着做）
+
+1. **SSH 登录**：本机 `~/.ssh/config` 写别名（`Host ride`、`HostName`、`User root`、`ServerAliveInterval 60`），之后 `ssh ride` 即可，命令里不出现 IP。
+2. **安装 Docker**：用阿里云的 Docker 软件源。签名密钥从公网 HTTPS 地址 `https://mirrors.aliyun.com/docker-ce/linux/ubuntu/gpg` 下载；安装包走内网 `http://mirrors.cloud.aliyuncs.com/docker-ce/linux/ubuntu`，不占公网带宽。安装 `docker-ce`、`docker-compose-plugin` 等。
+3. **Docker 配置** `/etc/docker/daemon.json`：镜像加速（DaoCloud 在前，阿里云个人加速器在后）；日志轮转 `max-size: 10m`、`max-file: 3`，防止容器日志写满硬盘。
+4. **预先拉取 4 个镜像**：`mysql:8.4`、`redis:7`、`maven:3.9-eclipse-temurin-21`、`eclipse-temurin:21-jre`。
+5. **下载代码**：`git clone` 到 `/opt/ride-dispatch`。
+6. **创建 `.env`**：设置数据库密码和 `SWAGGER_ENABLED=true`，`chmod 600 .env`。
+7. **启动**：`docker compose up -d --build`（长时间命令放在 tmux 里执行）。
+8. **安全组**：入方向新增 TCP 8080（来源 0.0.0.0/0）；删除用不到的 RDP 3389；MySQL、Redis 的端口不开放。
+
+**以后更新代码**：
+
+```bash
+cd /opt/ride-dispatch
+git pull
+docker compose up -d --build   # 只重建 app，MySQL 和 Redis 不受影响，数据保留
+```
+
+**验证方式**
+
+1. 服务器上 `docker compose ps`：三个服务运行中，mysql、redis 为 healthy。
+2. 服务器上 `curl -s localhost:8080/drivers/1`：返回 `{"code":40401,"message":"司机不存在","data":null}`，说明应用、数据库、异常处理整条链路是通的。
+3. 本机浏览器打开 `http://<公网IP>:8080/swagger-ui.html`，能看到接口文档。
+
+**踩坑记录**
+
+| 现象 | 原因 | 解决 |
+|---|---|---|
+| `curl` 内网镜像报 `SSL: no alternative certificate subject name matches` | 阿里云内网镜像 `mirrors.cloud.aliyuncs.com` 的 HTTPS 证书上没有这个域名 | 内网地址改用 `http://`；签名密钥改从公网 HTTPS 地址下载。安装包走 http 是安全的：apt 会用密钥校验每个包的签名，被篡改就拒绝安装。**不要用 `curl -k` 跳过证书校验** |
+| `docker pull redis:7` 报 `not found` | 阿里云个人镜像加速器没能返回这个镜像 | 把 DaoCloud 镜像站放在加速列表前面 |
+| SSH 断线后，构建被中断 | `docker compose up -d --build` 的构建阶段在前台运行，SSH 断开时前台命令一起被终止；`-d` 只管启动之后放到后台 | 长时间命令放在 tmux 里跑（`tmux new -s deploy`，断线后 `tmux attach -t deploy` 回来）；SSH 配置 `ServerAliveInterval 60` 防止空闲断线 |
+| `docker compose ps` 报 `no configuration file provided` | 当前在家目录 `~`，`docker compose` 只在当前目录找 `docker-compose.yml` | 每次登录后先 `cd /opt/ride-dispatch` |
+| nano 按 `Ctrl+O` 后出现 `File Name to Write: .env` | 这是在确认保存的文件名，并不是出错 | 直接回车确认，再 `Ctrl+X` 退出 |
+| `.env` 里的密码 | compose 读 `.env` 时 `$` 会被当成变量引用，`#` 后面会被当成注释 | 密码只用字母、数字、`-`、`_` |
+
+**直播时要遮挡的内容**：付款页面、实名信息、短信验证码、设置 root 密码的过程、公网 IP、镜像加速器地址、`.env` 内容、`docker compose config` 的输出（含明文密码）。
 
 ### 2026-11-30 请求对象统一放进 dto 包
 
@@ -531,6 +582,7 @@ HTTP 只能由客户端发起请求，服务器不能主动找客户端。订单
 | 司机一次接单超时就被设为离线，太严格（测试中发现：错过一单就要重新上线） | 改为连续超时 N 次才下线，司机表加"连续超时次数"字段，接单时清零 |
 | 超时没响应和主动拒单一样，司机会被这一单**永久排除**（测试中发现：张三超时后重新上线，附近只有他一个司机，订单却一直派不到他，最后被系统取消） | 区分两种情况：主动拒单永久排除；超时只排除一段时间（如 2 分钟），或者只在有其他司机时才排除 |
 | 乘客下单没有幂等保护：连点两次"叫车"会生成两个订单、派出两个司机 | v2 处理。候选方案：同一乘客有进行中的订单时拒绝再下单；请求带唯一请求号；Redis 短时间去重 |
+| 服务器 SSH（22 端口）对所有 IP 开放，并允许 root 用密码登录；网上有程序一直在扫描 22 端口猜密码 | 改成 SSH 密钥登录并关闭密码登录，之后再在 README 公开在线地址 |
 | 应用容器以 root 用户运行 | 安全加固时在 Dockerfile 里创建普通用户，用 `USER` 切换 |
 | 模拟器里一个司机遇到任何异常（比如一次网络超时），整个司机线程就结束了 | v2 扩大规模前，把 try-catch 挪进循环里面：单次失败只跳过这一轮 |
 | 司机端靠轮询获取新订单，司机多时会产生大量无效查询 | v2 压测观察实际压力，必要时改为服务端推送 |
