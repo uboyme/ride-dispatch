@@ -1,6 +1,7 @@
 package com.caojie.ridedispatch.controller;
 
 import com.caojie.ridedispatch.common.Result;
+import com.caojie.ridedispatch.dto.CreateOrderRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.service.OrderService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -18,7 +19,7 @@ public class OrderController {
 
     @Operation(summary = "乘客下单", description = "创建订单并立即尝试派单；附近没有空闲司机时，订单停在待派单，由定时任务重试")
     @PostMapping
-    public Result<RideOrder> create(@Valid @RequestBody OrderService.CreateOrderRequest req) {
+    public Result<RideOrder> create(@Valid @RequestBody CreateOrderRequest req) {
         return Result.ok(orderService.create(req));
     }
 
