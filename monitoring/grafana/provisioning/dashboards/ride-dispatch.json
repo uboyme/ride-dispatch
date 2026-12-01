@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "refresh": "5s",
   "time": {
     "from": "now-15m",
@@ -234,8 +234,8 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "CPU 使用率（应用进程）",
-      "description": "接近 100% = CPU 成了瓶颈",
+      "title": "CPU 使用率",
+      "description": "百分比相对于应用能用的 CPU 核数（见图例里的核数）。压测配置下是 2 核：100% = 2 个核全部用满",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -286,7 +286,7 @@
           },
           "refId": "B",
           "expr": "system_cpu_usage",
-          "legendFormat": "整个容器可见的 CPU"
+          "legendFormat": "应用所在环境整体"
         }
       ]
     },
@@ -405,6 +405,33 @@
           "refId": "B",
           "expr": "max(hikaricp_connections_usage_seconds_max)",
           "legendFormat": "最长一次"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "应用可用 CPU 核数",
+      "description": "JVM 看到的 CPU 核数。压测配置下应为 2",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "system_cpu_count",
+          "legendFormat": "核数"
         }
       ]
     }
