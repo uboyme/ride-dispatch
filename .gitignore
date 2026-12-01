@@ -33,3 +33,6 @@ build/
 .vscode/
 
 .env
+
+# 本地构建日志
+build.log
