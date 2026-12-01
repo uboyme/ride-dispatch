@@ -7,35 +7,51 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
-
-
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
- * 司机模拟器：模拟一批司机和乘客，通过 HTTP 调用 ride-dispatch 的接口。
- * 先启动项目，再运行这个类的 main 方法。
+ * 司机模拟器：模拟一批司机和乘客，通过 HTTP 调用 ride-dispatch 的接口，并按接口统计耗时。
+ *
+ * <p>先启动项目，再运行这个类的 main 方法。参数用 JVM 参数覆盖（IDEA：Run Configuration → VM options），例如：
+ * <pre>-Ddrivers=500 -Dseconds=180 -Dwarmup=30 -Dramp=20</pre>
  */
 public class DriverSimulator {
 
     // ===== 可调参数 =====
-    static final String BASE_URL = "http://localhost:8080";
-    static final int DRIVER_COUNT = 10;             // 司机数量
-    static final int RUN_SECONDS = 120;             // 运行多久
-    static final long ORDER_INTERVAL_MS = 2000;     // 乘客多久下一单
-    static final long REPORT_INTERVAL_MS = 3000;    // 司机多久上报一次位置
+    static final String BASE_URL = System.getProperty("url", "http://localhost:8080");
+    static final int DRIVER_COUNT = Integer.getInteger("drivers", 10);           // 司机数量，最多 9999
+    static final int RUN_SECONDS = Integer.getInteger("seconds", 120);           // 总运行时长（含预热）
+    static final int WARMUP_SECONDS = Integer.getInteger("warmup", 30);          // 预热时长：这段时间的耗时不计入统计
+    static final int RAMP_SECONDS = Integer.getInteger("ramp", 10);              // 司机在多少秒内陆续上线
+    static final long ORDER_INTERVAL_MS = Long.getLong("orderIntervalMs", 2000); // 乘客多久下一单
+    static final long REPORT_INTERVAL_MS = Long.getLong("reportIntervalMs", 3000); // 司机多久上报一次位置
     static final double CENTER_LNG = 116.400, CENTER_LAT = 39.910;
     static final double ACCEPT_RATE = 0.7;          // 70% 接单
     static final double REJECT_RATE = 0.15;         // 15% 拒单，剩下 15% 不理，等着超时
 
-    static final HttpClient http = HttpClient.newHttpClient();
+    static final HttpClient http = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)   // 服务端是普通 HTTP/1.1，不尝试升级 HTTP/2
+            .connectTimeout(Duration.ofSeconds(5))
+            .build();
+    static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);   // 单个请求最多等多久，避免线程无限挂起
     static final JsonMapper json = JsonMapper.builder().build();
-    static final long PHONE_BASE = System.currentTimeMillis() / 1000 % 1_000_000;
+    // 手机号 = 13 + 5 位时间戳 + 4 位编号，每次运行（按秒）不重复，最多支持 9999 个司机
+    static final long PHONE_BASE = System.currentTimeMillis() / 1000 % 100_000;
     static volatile boolean running = true;
 
-    // ===== 统计 =====
+    // ===== 业务统计（整个运行期间） =====
     static final AtomicInteger ordersCreated = new AtomicInteger();
     static final AtomicInteger accepted = new AtomicInteger();
     static final AtomicInteger acceptFailed = new AtomicInteger();
@@ -45,33 +61,61 @@ public class DriverSimulator {
     static final AtomicInteger reOnline = new AtomicInteger();
     static final AtomicInteger errors = new AtomicInteger();
 
+    // ===== 接口耗时统计（只统计预热之后） =====
+    static final Map<String, EndpointStats> STATS = new ConcurrentHashMap<>();
+    static volatile boolean measuring = false;
+    static volatile long measureStartNanos, measureEndNanos;
 
-    public static void main(String[] args) throws Exception{
-        try(var executor = Executors.newVirtualThreadPerTaskExecutor()){
+    public static void main(String[] args) throws Exception {
+        if (DRIVER_COUNT < 1 || DRIVER_COUNT > 9999) throw new IllegalArgumentException("drivers 必须在 1～9999 之间");
+        if (WARMUP_SECONDS >= RUN_SECONDS) throw new IllegalArgumentException("warmup 必须小于 seconds");
+        if (RAMP_SECONDS > WARMUP_SECONDS) System.out.println("提醒：ramp 大于 warmup，统计开始时还有司机没上线");
+        System.out.printf("目标 %s｜司机 %d｜运行 %d 秒（前 %d 秒预热，司机在 %d 秒内陆续上线）%n",
+                BASE_URL, DRIVER_COUNT, RUN_SECONDS, WARMUP_SECONDS, RAMP_SECONDS);
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 1; i <= DRIVER_COUNT; i++) {
                 int no = i;
-                executor.submit(()->runDriver(no));
+                executor.submit(() -> runDriver(no));
             }
             executor.submit(DriverSimulator::runPassengers);
             executor.submit(DriverSimulator::printStatsLoop);
 
-            Thread.sleep(RUN_SECONDS * 1000L);
+            Thread.sleep(WARMUP_SECONDS * 1000L);
+            measureStartNanos = System.nanoTime();
+            measuring = true;
+            System.out.println("===== 预热结束，开始统计接口耗时 =====");
+
+            Thread.sleep((RUN_SECONDS - WARMUP_SECONDS) * 1000L);
+            measuring = false;
+            measureEndNanos = System.nanoTime();
             running = false;
-        }
+        }   // 这里会等所有司机线程结束当前这一轮
         System.out.println("===== 模拟结束 =====");
         printStats();
+        printReport();
     }
 
     private static void runDriver(int no) {
-        try {
-            long driverId = createDriver(no);
-            double lng = CENTER_LNG + random(-0.02, 0.02);
-            double lat = CENTER_LAT + random(-0.02, 0.02);
-            post("/drivers/" + driverId + "/online", location(lng, lat));
+        long driverId;
+        double lng = CENTER_LNG + random(-0.02, 0.02);
+        double lat = CENTER_LAT + random(-0.02, 0.02);
 
-            long ignoredOrderId = -1;   // 决定不理的那一单，避免下一轮又重新决定
-            int loop = 0;
-            while (running) {
+        // 0. 按编号错开上线时间，避免所有司机同一瞬间涌入
+        try {
+            Thread.sleep(RAMP_SECONDS * 1000L * (no - 1) / DRIVER_COUNT);
+            driverId = createDriver(no);
+            post("/drivers/" + driverId + "/online", location(lng, lat));
+        } catch (Exception e) {
+            reportError("司机 " + no + " 创建或上线失败，放弃这个司机", e);
+            return;
+        }
+
+        long ignoredOrderId = -1;   // 决定不理的那一单，避免下一轮又重新决定
+        int loop = 0;
+        while (running) {
+            // 每一轮单独 try-catch：这一轮出错只记一次错误，下一轮继续，司机不会因此"消失"
+            try {
                 // 1. 稍微移动一下，上报位置
                 lng += random(-0.0005, 0.0005);
                 lat += random(-0.0005, 0.0005);
@@ -103,11 +147,17 @@ public class DriverSimulator {
                         reOnline.incrementAndGet();
                     }
                 }
-                Thread.sleep(REPORT_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                reportError("司机 " + no + " 本轮出错", e);
             }
-        } catch (Exception e) {
-            errors.incrementAndGet();
-            System.out.println("司机 " + no + " 出错：" + e.getMessage());
+
+            try {
+                Thread.sleep(REPORT_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
         }
     }
 
@@ -131,7 +181,7 @@ public class DriverSimulator {
     }
 
     static long createDriver(int no) throws Exception {
-        String phone = String.format("13%09d", PHONE_BASE * 1000 + no);
+        String phone = String.format("13%09d", PHONE_BASE * 10_000 + no);
         String body = String.format(
                 "{\"name\":\"模拟司机%d\",\"phone\":\"%s\",\"carPlate\":\"京S%05d\",\"carModel\":\"测试车\",\"carColor\":\"白色\",\"serviceType\":1}",
                 no, phone, no);
@@ -151,10 +201,23 @@ public class DriverSimulator {
                         CENTER_LNG + random(-0.05, 0.05), CENTER_LAT + random(-0.05, 0.05));
                 post("/orders", body);
                 ordersCreated.incrementAndGet();
-                Thread.sleep(ORDER_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                return;
             } catch (Exception e) {
-                errors.incrementAndGet();
+                reportError("下单出错", e);
             }
+            try {
+                Thread.sleep(ORDER_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    // 错误计数；只打印前 20 条，避免压测时刷屏
+    static void reportError(String what, Exception e) {
+        if (errors.incrementAndGet() <= 20) {
+            System.out.println(what + "：" + e);
         }
     }
 
@@ -175,6 +238,27 @@ public class DriverSimulator {
                 ignored.get(), completed.get(), reOnline.get(), errors.get());
     }
 
+    // 预热之后的接口耗时报告，按请求数从多到少排序
+    static void printReport() {
+        double seconds = (measureEndNanos - measureStartNanos) / 1e9;
+        System.out.printf(Locale.ROOT, "===== 接口耗时（预热后 %.0f 秒，单位 ms）=====%n", seconds);
+        System.out.printf("%8s %8s %8s %8s %8s %8s %6s %6s   %s%n",
+                "count", "qps", "avg", "p50", "p99", "max", "4xx", "5xx", "endpoint");
+        List<Map.Entry<String, EndpointStats>> rows = new ArrayList<>(STATS.entrySet());
+        rows.sort(Comparator.comparingLong((Map.Entry<String, EndpointStats> en) -> en.getValue().count.sum()).reversed());
+        long total = 0;
+        for (var row : rows) {
+            EndpointStats s = row.getValue();
+            long count = s.count.sum();
+            total += count;
+            System.out.printf(Locale.ROOT, "%8d %8.1f %8.2f %8.1f %8.1f %8.1f %6d %6d   %s%n",
+                    count, count / seconds, s.avgMs(), s.percentileMs(0.50), s.percentileMs(0.99), s.maxMs(),
+                    s.clientError.sum(), s.serverError.sum(), row.getKey());
+        }
+        System.out.printf(Locale.ROOT, "%8d %8.1f   合计%n", total, total / seconds);
+        System.out.println("4xx 多数是正常的业务冲突（如接单时订单已被改派返回 409）；5xx 包括服务端错误和超时、连接失败");
+    }
+
     static String location(double lng, double lat) {
         return String.format(Locale.ROOT, "{\"lng\":%.6f,\"lat\":%.6f}", lng, lat);
     }
@@ -184,7 +268,7 @@ public class DriverSimulator {
     }
 
     static JsonNode post(String path, String body) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(BASE_URL + path));
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(BASE_URL + path)).timeout(REQUEST_TIMEOUT);
         if (body == null) {
             builder.POST(HttpRequest.BodyPublishers.noBody());
         } else {
@@ -195,11 +279,75 @@ public class DriverSimulator {
     }
 
     static JsonNode get(String path) throws Exception {
-        return send(HttpRequest.newBuilder(URI.create(BASE_URL + path)).GET().build());
+        return send(HttpRequest.newBuilder(URI.create(BASE_URL + path)).timeout(REQUEST_TIMEOUT).GET().build());
     }
 
+    // 发请求并计时：把路径里的数字换成 {id}，同一个接口的请求才能归到一起统计
     static JsonNode send(HttpRequest request) throws Exception {
-        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        String endpoint = request.method() + " " + request.uri().getPath().replaceAll("/\\d+", "/{id}");
+        long start = System.nanoTime();
+        HttpResponse<String> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception e) {
+            if (measuring) stats(endpoint).serverError.increment();   // 超时、连接失败
+            throw e;
+        }
+        long micros = (System.nanoTime() - start) / 1000;
+        if (measuring) stats(endpoint).record(micros, response.statusCode());
         return json.readTree(response.body());
+    }
+
+    static EndpointStats stats(String endpoint) {
+        return STATS.computeIfAbsent(endpoint, k -> new EndpointStats());
+    }
+
+    /**
+     * 一个接口的耗时统计。
+     *
+     * <p>耗时用"直方图"记录，不保存每一个请求的耗时：把 0～10 秒切成 10 万个 0.1 毫秒宽的格子，
+     * 每个请求只在它落进的那一格上加 1。算 P99 时，从最快的格子往后累加，
+     * 累加到总数的 99% 时，所在的格子就是 P99。内存固定，和请求量无关；精度是 0.1 毫秒。
+     * Prometheus 的 histogram 也是这个思路，只是格子更少、更宽。
+     */
+    static final class EndpointStats {
+        static final int BUCKETS = 100_000;          // 每格 0.1 ms，共 10 秒；更慢的都算进最后一格
+        final AtomicLongArray histogram = new AtomicLongArray(BUCKETS);
+        final LongAdder count = new LongAdder();
+        final LongAdder totalMicros = new LongAdder();
+        final AtomicLong maxMicros = new AtomicLong();
+        final LongAdder clientError = new LongAdder();   // 4xx
+        final LongAdder serverError = new LongAdder();   // 5xx、超时、连接失败
+
+        void record(long micros, int status) {
+            histogram.incrementAndGet((int) Math.min(micros / 100, BUCKETS - 1));
+            count.increment();
+            totalMicros.add(micros);
+            maxMicros.accumulateAndGet(micros, Math::max);
+            if (status >= 500) serverError.increment();
+            else if (status >= 400) clientError.increment();
+        }
+
+        double avgMs() {
+            long c = count.sum();
+            return c == 0 ? 0 : totalMicros.sum() / 1000.0 / c;
+        }
+
+        double maxMs() {
+            return maxMicros.get() / 1000.0;
+        }
+
+        double percentileMs(double p) {
+            long total = 0;
+            for (int i = 0; i < BUCKETS; i++) total += histogram.get(i);
+            if (total == 0) return 0;
+            long target = (long) Math.ceil(total * p);   // 第几个请求，比如 1000 个请求的 P99 是第 990 个
+            long seen = 0;
+            for (int i = 0; i < BUCKETS; i++) {
+                seen += histogram.get(i);
+                if (seen >= target) return (i + 1) / 10.0;   // 取格子的上沿，宁可报慢一点
+            }
+            return BUCKETS / 10.0;
+        }
     }
 }
