@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": {
     "from": "now-15m",
@@ -346,6 +346,65 @@
           "refId": "B",
           "expr": "sum(jvm_memory_committed_bytes{area=\"heap\"})",
           "legendFormat": "堆内存已申请"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "数据库连接占用时长",
+      "description": "每次从连接池借出连接到归还之间的时长。利特尔法则：同时在用的连接数 ≈ 每秒请求数 × 占用时长",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(rate(hikaricp_connections_usage_seconds_sum[30s])) / sum(rate(hikaricp_connections_usage_seconds_count[30s]))",
+          "legendFormat": "平均占用时长"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "max(hikaricp_connections_usage_seconds_max)",
+          "legendFormat": "最长一次"
         }
       ]
     }
