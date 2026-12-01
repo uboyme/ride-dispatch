@@ -49,5 +49,26 @@ services:
       - "8080:8080"
     mem_limit: 512m
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["monitoring"]          # 可选服务：只有加 --profile monitoring 才启动
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    mem_limit: 256m
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["monitoring"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"      # 本地用，免登录
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    mem_limit: 256m
+
 volumes:
   mysql-data:
