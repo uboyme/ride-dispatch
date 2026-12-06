@@ -295,7 +295,7 @@ public class DriverSimulator {
                         Math.round(row.getValue()), p50.getOrDefault(uri, Double.NaN) * 1000,
                         p99.getOrDefault(uri, Double.NaN) * 1000, uri);
             }
-            System.out.println("服务端的直方图格子比模拟器粗，P99 有几毫秒误差；请求数比模拟器略少是因为 Prometheus 每 5 秒才抓一次");
+            System.out.println("服务端的直方图格子比模拟器粗，P99 有几毫秒误差；请求数和模拟器会差一点，因为 Prometheus 每 5 秒才抓一次，窗口边界对不齐");
         } catch (Exception e) {
             System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
         }
