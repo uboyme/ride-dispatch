@@ -15,6 +15,7 @@ import com.caojie.ridedispatch.mapper.DriverMapper;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +33,12 @@ public class OrderService {
     // 乘客下单：创建订单，然后立刻派单
     // 不加事务：订单先落库，派单失败时订单停在待派单，由定时任务重试
     public RideOrder create(CreateOrderRequest req) {
+        // 先查再插：这个乘客有没有还没结束的订单
+        boolean hasOngoing = orderMapper.exists(new LambdaQueryWrapper<RideOrder>()
+                .eq(RideOrder::getPassengerId, req.passengerId())
+                .notIn(RideOrder::getStatus, OrderStatus.COMPLETED, OrderStatus.CANCELLED));
+        if (hasOngoing) throw new BizException(ErrorCode.PASSENGER_HAS_ONGOING_ORDER);
+
         RideOrder order = new RideOrder();
         order.setPassengerId(req.passengerId());
         order.setServiceType(req.serviceType());
@@ -42,7 +49,12 @@ public class OrderService {
         order.setEndLat(req.endLat());
         order.setEndAddress(req.endAddress());
         order.setStatus(OrderStatus.PENDING_DISPATCH);
-        orderMapper.insert(order);
+        try {
+            orderMapper.insert(order);
+        } catch (DuplicateKeyException e) {
+            // 并发下单时先查没拦住的，由唯一索引兜底
+            throw new BizException(ErrorCode.PASSENGER_HAS_ONGOING_ORDER);
+        }
 
         // 调用另一个 Bean 的方法，经过 Spring 代理，dispatch 上的事务才会生效
         dispatchService.dispatch(order.getId());
