@@ -7,18 +7,30 @@ import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.dto.CreateDriverRequest;
 import com.caojie.ridedispatch.entity.Driver;
 import com.caojie.ridedispatch.enums.DriverStatus;
+import com.caojie.ridedispatch.enums.ServiceType;
 import com.caojie.ridedispatch.mapper.DriverMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.geo.Point;
+
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
+
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 @Service
 @RequiredArgsConstructor
 public class DriverService {
     private final DriverMapper driverMapper;
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
+
+    // 司机的服务类型几乎不会变，第一次查 MySQL 后记在内存里，以后直接用
+    private final Map<Long, ServiceType> serviceTypeCache = new ConcurrentHashMap<>();
 
     // 新增司机：状态固定为离线，必须走上线流程才能接单
     public Driver create(CreateDriverRequest req) {
@@ -57,11 +69,22 @@ public class DriverService {
 
         redis.opsForGeo().add(properties.geoKey(driver.getServiceType()),
                 new Point(lng, lat), driverId.toString());
+        serviceTypeCache.put(driverId, driver.getServiceType());   // 新加
     }
     // 上报位置：只有空闲司机才写 GEO
+    // 上报位置：快路径只发一条 Redis 命令；判断不了时走慢路径，按 v1 原逻辑查 MySQL
     public void reportLocation(Long driverId, double lng, double lat) {
+        // 快路径：知道服务类型，并且司机在 GEO 里（= 空闲），位置更新成功就结束
+        ServiceType type = serviceTypeCache.get(driverId);
+        if (type != null && geoUpdateIfPresent(properties.geoKey(type), driverId, lng, lat)) {
+            return;
+        }
+
+        // 慢路径：第一次上报 / 已派单、服务中、离线 / Redis 丢了数据 / 位置没变
         Driver driver = driverMapper.selectById(driverId);
-        if (driver == null || driver.getStatus() != DriverStatus.AVAILABLE) return;
+        if (driver == null) return;
+        serviceTypeCache.put(driverId, driver.getServiceType());
+        if (driver.getStatus() != DriverStatus.AVAILABLE) return;
 
         redis.opsForGeo().add(properties.geoKey(driver.getServiceType()),
                 new Point(lng, lat), driverId.toString());
@@ -78,6 +101,16 @@ public class DriverService {
         if (rows == 0) throw new BizException(ErrorCode.DRIVER_STATUS_CONFLICT, "当前状态不能下线");
 
         redis.opsForGeo().remove(properties.geoKey(driver.getServiceType()), driverId.toString());
+    }
+    // GEOADD key XX CH lng lat member：只更新已经在 GEO 里的司机
+// XX：不存在就什么都不做；CH：返回位置真的变了的成员数（1 = 更新了，0 = 不在 GEO 里或位置没变）
+    private static final RedisScript<Long> GEO_UPDATE_IF_PRESENT = RedisScript.of(
+            "return redis.call('GEOADD', KEYS[1], 'XX', 'CH', ARGV[1], ARGV[2], ARGV[3])", Long.class);
+
+    private boolean geoUpdateIfPresent(String key, Long driverId, double lng, double lat) {
+        Long changed = redis.execute(GEO_UPDATE_IF_PRESENT, List.of(key),
+                Double.toString(lng), Double.toString(lat), driverId.toString());
+        return changed != null && changed > 0;
     }
 
 }
