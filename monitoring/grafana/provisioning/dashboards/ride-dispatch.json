@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "refresh": "5s",
   "time": {
     "from": "now-5m",
@@ -473,6 +473,297 @@
           "refId": "A",
           "expr": "max(hikaricp_connections_usage_seconds_max)",
           "legendFormat": "最长一次"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "服务端耗时（最近 2 分钟）",
+      "description": "服务端自己统计的耗时，不含网络和模拟器。压测结束后马上看，最近 2 分钟正好约等于模拟器的统计窗口。和模拟器打印的 P99 对比：差得多，说明慢在服务端之外",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "请求数"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "请求数",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, uri) (increase(http_server_requests_seconds_bucket{uri!~\"/actuator.*\"}[2m])))",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "{{uri}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "histogram_quantile(0.99, sum by (le, uri) (increase(http_server_requests_seconds_bucket{uri!~\"/actuator.*\"}[2m])))",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "{{uri}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "sum by (uri) (increase(http_server_requests_seconds_sum{uri!~\"/actuator.*\"}[2m])) / sum by (uri) (increase(http_server_requests_seconds_count{uri!~\"/actuator.*\"}[2m]))",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "{{uri}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "D",
+          "expr": "sum by (uri) (increase(http_server_requests_seconds_count{uri!~\"/actuator.*\"}[2m]))",
+          "instant": true,
+          "format": "table",
+          "legendFormat": "{{uri}}"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "uri": 0,
+              "Value #D": 1,
+              "Value #C": 2,
+              "Value #A": 3,
+              "Value #B": 4
+            },
+            "renameByName": {
+              "uri": "接口",
+              "Value #A": "P50",
+              "Value #B": "P99",
+              "Value #C": "平均",
+              "Value #D": "请求数"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "GC 暂停：最长一次",
+      "description": "最近一段时间内最长的一次垃圾回收暂停。暂停期间所有请求都要等，看它和 P99 尖峰是否同时出现",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "max by (action) (jvm_gc_pause_seconds_max)",
+          "legendFormat": "{{action}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "GC 次数（每秒）",
+      "description": "每秒发生几次垃圾回收暂停",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (action) (rate(jvm_gc_pause_seconds_count[30s]))",
+          "legendFormat": "{{action}}"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Tomcat 线程",
+      "description": "忙碌线程接近上限 = 请求在排队等线程。需要 server.tomcat.mbeanregistry.enabled=true",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 46,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum(tomcat_threads_busy_threads)",
+          "legendFormat": "忙碌"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "sum(tomcat_threads_current_threads)",
+          "legendFormat": "已创建"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "sum(tomcat_threads_config_max_threads)",
+          "legendFormat": "上限"
         }
       ]
     }

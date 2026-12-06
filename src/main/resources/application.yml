@@ -24,6 +24,11 @@ ride-dispatch:
   # 定时扫描间隔（毫秒），上一轮结束后再等这么久
   scan-interval-ms: 5000
 
+server:
+  tomcat:
+    mbeanregistry:
+      enabled: true   # 打开后才有 Tomcat 线程池指标（忙碌线程数等），定位尾部延迟用
+
 management:
   endpoints:
     web:
