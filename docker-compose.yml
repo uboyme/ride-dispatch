@@ -46,8 +46,9 @@ services:
       SPRING_PROFILES_ACTIVE: prod
       DB_PASSWORD: ${DB_PASSWORD}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
-      # JVM 按容器内存上限的 75% 分配堆内存（512M × 75% ≈ 384M）
-      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+      # JVM 按容器内存上限的 75% 分配堆内存（512M × 75% ≈ 384M）；
+      # 初始堆也设为同样大小，避免启动时堆太小导致频繁 GC（见 docs/BENCHMARK.md 优化 1）
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75
     ports:
       - "8080:8080"
     mem_limit: 512m

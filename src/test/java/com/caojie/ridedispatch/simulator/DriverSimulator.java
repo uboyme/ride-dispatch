@@ -296,6 +296,7 @@ public class DriverSimulator {
                         p99.getOrDefault(uri, Double.NaN) * 1000, uri);
             }
             System.out.println("服务端的直方图格子比模拟器粗，P99 有几毫秒误差；请求数和模拟器会差一点，因为 Prometheus 每 5 秒才抓一次，窗口边界对不齐");
+            printGcReport(seconds, at);
         } catch (Exception e) {
             System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
         }
@@ -303,6 +304,11 @@ public class DriverSimulator {
 
     // 执行一条 PromQL 即时查询，返回 uri → 数值
     static Map<String, Double> queryByUri(String promql, long epochSecond) throws Exception {
+        return queryBy(promql, "uri", epochSecond);
+    }
+
+    // 执行一条 PromQL 即时查询，返回 指定标签的值 → 数值
+    static Map<String, Double> queryBy(String promql, String label, long epochSecond) throws Exception {
         String url = PROMETHEUS_URL + "/api/v1/query?query=" + URLEncoder.encode(promql, StandardCharsets.UTF_8)
                 + "&time=" + epochSecond;
         HttpResponse<String> response = http.send(
@@ -313,11 +319,31 @@ public class DriverSimulator {
         Map<String, Double> result = new HashMap<>();
         for (Object o : (List<?>) ((Map<?, ?>) root.get("data")).get("result")) {
             Map<?, ?> item = (Map<?, ?>) o;
-            String uri = String.valueOf(((Map<?, ?>) item.get("metric")).get("uri"));
+            String key = String.valueOf(((Map<?, ?>) item.get("metric")).get(label));
             List<?> value = (List<?>) item.get("value");   // [时间戳, "数值"]
-            result.put(uri, Double.parseDouble(String.valueOf(value.get(1))));
+            result.put(key, Double.parseDouble(String.valueOf(value.get(1))));
         }
         return result;
+    }
+
+    // 同一窗口里的垃圾回收：每种回收器的次数、总暂停、平均暂停
+    static void printGcReport(long seconds, long at) throws Exception {
+        Map<String, Double> count = queryBy(
+                "sum by (gc) (increase(jvm_gc_pause_seconds_count[" + seconds + "s]))", "gc", at);
+        Map<String, Double> total = queryBy(
+                "sum by (gc) (increase(jvm_gc_pause_seconds_sum[" + seconds + "s]))", "gc", at);
+        System.out.println("===== GC（同一窗口）=====");
+        if (count.isEmpty()) {
+            System.out.println("这段时间没有发生 GC");
+            return;
+        }
+        for (var e : count.entrySet()) {
+            double n = e.getValue();
+            double totalMs = total.getOrDefault(e.getKey(), 0.0) * 1000;
+            System.out.printf(Locale.ROOT, "%-20s 次数 %6.0f（每秒 %.2f）｜总暂停 %8.1f ms（占 %.2f%%）｜平均每次 %6.1f ms%n",
+                    e.getKey(), n, n / seconds, totalMs, totalMs / 10.0 / seconds, n == 0 ? 0 : totalMs / n);
+        }
+        System.out.println("Copy / MarkSweepCompact 是 Serial GC 的新生代 / 老年代；换了回收器后名字会变，比如 G1 Young Generation、PS Scavenge");
     }
 
     static String clock(Instant instant) {
