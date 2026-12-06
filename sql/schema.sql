@@ -42,9 +42,12 @@ CREATE TABLE IF NOT EXISTS ride_order (
   completed_at  DATETIME      NULL,
   cancelled_at  DATETIME      NULL,
   updated_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  ongoing_passenger_id BIGINT GENERATED ALWAYS AS (IF(status IN (70, 80), NULL, passenger_id)) STORED
+                COMMENT '订单进行中时等于乘客ID，结束后为NULL；配合唯一索引保证一个乘客只有一个进行中的订单',
   KEY idx_passenger (passenger_id),
   KEY idx_driver (driver_id),
-  KEY idx_status_created (status, created_at)
+  KEY idx_status_created (status, created_at),
+  UNIQUE KEY uk_ongoing_passenger (ongoing_passenger_id)
 ) COMMENT '订单表';
 
 CREATE TABLE IF NOT EXISTS order_reject (
