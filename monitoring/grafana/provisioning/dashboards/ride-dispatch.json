@@ -6,10 +6,10 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "refresh": "5s",
   "time": {
-    "from": "now-15m",
+    "from": "now-5m",
     "to": "now"
   },
   "panels": [
@@ -352,8 +352,8 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "数据库连接占用时长",
-      "description": "每次从连接池借出连接到归还之间的时长。利特尔法则：同时在用的连接数 ≈ 每秒请求数 × 占用时长",
+      "title": "数据库连接平均占用时长",
+      "description": "每次从连接池借出到归还的平均时长。和最长一次分开画，否则平均值会被压在 0 附近看不清。压测结束后请求很少时算出的值不可靠",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -361,7 +361,7 @@
       "gridPos": {
         "x": 0,
         "y": 24,
-        "w": 24,
+        "w": 12,
         "h": 8
       },
       "fieldConfig": {
@@ -396,15 +396,6 @@
           "refId": "A",
           "expr": "sum(rate(hikaricp_connections_usage_seconds_sum[30s])) / sum(rate(hikaricp_connections_usage_seconds_count[30s]))",
           "legendFormat": "平均占用时长"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "refId": "B",
-          "expr": "max(hikaricp_connections_usage_seconds_max)",
-          "legendFormat": "最长一次"
         }
       ]
     },
@@ -432,6 +423,56 @@
           "refId": "A",
           "expr": "system_cpu_count",
           "legendFormat": "核数"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "数据库连接最长占用",
+      "description": "最近一段时间内最长的一次连接占用（窗口约 2 分钟，所以曲线会呈台阶状）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "max(hikaricp_connections_usage_seconds_max)",
+          "legendFormat": "最长一次"
         }
       ]
     }
