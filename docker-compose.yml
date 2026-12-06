@@ -23,6 +23,9 @@ services:
   redis:
     image: redis:7
     restart: unless-stopped
+    # 关闭持久化：Redis 里只有空闲司机的位置，是可重建的派生数据（司机下次上报位置时自动补回）。
+    # 官方镜像默认会定期存盘（如 60 秒内 1 万次修改就存一次），压测时约每分钟一次，没有必要
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
