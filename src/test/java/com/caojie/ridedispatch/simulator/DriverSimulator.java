@@ -61,6 +61,8 @@ public class DriverSimulator {
 
     // ===== 业务统计（整个运行期间） =====
     static final AtomicInteger ordersCreated = new AtomicInteger();
+    // 每单用一个新乘客：同一乘客只能有一个进行中的订单，复用乘客会被 409 拦下
+    static final AtomicLong nextPassengerId = new AtomicLong(1_000_000_000L + PHONE_BASE * 100_000);
     static final AtomicInteger accepted = new AtomicInteger();
     static final AtomicInteger acceptFailed = new AtomicInteger();
     static final AtomicInteger rejected = new AtomicInteger();
@@ -210,7 +212,7 @@ public class DriverSimulator {
             try {
                 String body = String.format(Locale.ROOT,
                         "{\"passengerId\":%d,\"serviceType\":1,\"startLng\":%.6f,\"startLat\":%.6f,\"startAddress\":\"模拟起点\",\"endLng\":%.6f,\"endLat\":%.6f,\"endAddress\":\"模拟终点\"}",
-                        ThreadLocalRandom.current().nextLong(1000, 2000),
+                        nextPassengerId.getAndIncrement(),
                         CENTER_LNG + random(-0.02, 0.02), CENTER_LAT + random(-0.02, 0.02),
                         CENTER_LNG + random(-0.05, 0.05), CENTER_LAT + random(-0.05, 0.05));
                 post("/orders", body);
