@@ -4,12 +4,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,6 +38,7 @@ public class DriverSimulator {
 
     // ===== 可调参数 =====
     static final String BASE_URL = System.getProperty("url", "http://localhost:8080");
+    static final String PROMETHEUS_URL = System.getProperty("prometheus", "http://localhost:9090"); // 结束时去这里查服务端耗时
     static final int DRIVER_COUNT = Integer.getInteger("drivers", 10);           // 司机数量，最多 9999
     static final int RUN_SECONDS = Integer.getInteger("seconds", 120);           // 总运行时长（含预热）
     static final int WARMUP_SECONDS = Integer.getInteger("warmup", 30);          // 预热时长：这段时间的耗时不计入统计
@@ -65,6 +73,8 @@ public class DriverSimulator {
     static final Map<String, EndpointStats> STATS = new ConcurrentHashMap<>();
     static volatile boolean measuring = false;
     static volatile long measureStartNanos, measureEndNanos;
+    static volatile Instant measureStartTime, measureEndTime;   // 统计窗口的墙上时间，用来去 Prometheus 查同一段
+    static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss");
 
     public static void main(String[] args) throws Exception {
         if (DRIVER_COUNT < 1 || DRIVER_COUNT > 9999) throw new IllegalArgumentException("drivers 必须在 1～9999 之间");
@@ -83,17 +93,21 @@ public class DriverSimulator {
 
             Thread.sleep(WARMUP_SECONDS * 1000L);
             measureStartNanos = System.nanoTime();
+            measureStartTime = Instant.now();
             measuring = true;
-            System.out.println("===== 预热结束，开始统计接口耗时 =====");
+            System.out.println("===== 预热结束，开始统计接口耗时：" + clock(measureStartTime) + " =====");
 
             Thread.sleep((RUN_SECONDS - WARMUP_SECONDS) * 1000L);
             measuring = false;
             measureEndNanos = System.nanoTime();
+            measureEndTime = Instant.now();
+            System.out.println("===== 统计结束：" + clock(measureEndTime) + "（Grafana 时间范围的 To 填这个时间）=====");
             running = false;
         }   // 这里会等所有司机线程结束当前这一轮
         System.out.println("===== 模拟结束 =====");
         printStats();
         printReport();
+        printServerReport();
     }
 
     private static void runDriver(int no) {
@@ -257,6 +271,57 @@ public class DriverSimulator {
         }
         System.out.printf(Locale.ROOT, "%8d %8.1f   合计%n", total, total / seconds);
         System.out.println("4xx 多数是正常的业务冲突（如接单时订单已被改派返回 409）；5xx 包括服务端错误和超时、连接失败");
+    }
+
+    // 同一个统计窗口里，服务端自己统计的耗时（不含网络和模拟器开销），直接从 Prometheus 查，和上面的客户端数据对照
+    static void printServerReport() {
+        long seconds = Math.round((measureEndNanos - measureStartNanos) / 1e9);
+        long at = measureEndTime.getEpochSecond();
+        String filter = "{uri!~\"/actuator.*\"}";
+        String bucket = "http_server_requests_seconds_bucket" + filter + "[" + seconds + "s]";
+        try {
+            Map<String, Double> count = queryByUri(
+                    "sum by (uri) (increase(http_server_requests_seconds_count" + filter + "[" + seconds + "s]))", at);
+            Map<String, Double> p50 = queryByUri("histogram_quantile(0.5, sum by (le, uri) (increase(" + bucket + ")))", at);
+            Map<String, Double> p99 = queryByUri("histogram_quantile(0.99, sum by (le, uri) (increase(" + bucket + ")))", at);
+            System.out.printf("===== 服务端耗时（同一窗口 %s～%s，Prometheus 统计，单位 ms）=====%n",
+                    clock(measureStartTime), clock(measureEndTime));
+            System.out.printf("%8s %8s %8s   %s%n", "count", "p50", "p99", "endpoint");
+            List<Map.Entry<String, Double>> rows = new ArrayList<>(count.entrySet());
+            rows.sort(Map.Entry.<String, Double>comparingByValue().reversed());
+            for (var row : rows) {
+                String uri = row.getKey();
+                System.out.printf(Locale.ROOT, "%8d %8.1f %8.1f   %s%n",
+                        Math.round(row.getValue()), p50.getOrDefault(uri, Double.NaN) * 1000,
+                        p99.getOrDefault(uri, Double.NaN) * 1000, uri);
+            }
+            System.out.println("服务端的直方图格子比模拟器粗，P99 有几毫秒误差；请求数比模拟器略少是因为 Prometheus 每 5 秒才抓一次");
+        } catch (Exception e) {
+            System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
+        }
+    }
+
+    // 执行一条 PromQL 即时查询，返回 uri → 数值
+    static Map<String, Double> queryByUri(String promql, long epochSecond) throws Exception {
+        String url = PROMETHEUS_URL + "/api/v1/query?query=" + URLEncoder.encode(promql, StandardCharsets.UTF_8)
+                + "&time=" + epochSecond;
+        HttpResponse<String> response = http.send(
+                HttpRequest.newBuilder(URI.create(url)).timeout(REQUEST_TIMEOUT).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        Map<?, ?> root = json.readValue(response.body(), Map.class);
+        if (!"success".equals(root.get("status"))) throw new IllegalStateException(response.body());
+        Map<String, Double> result = new HashMap<>();
+        for (Object o : (List<?>) ((Map<?, ?>) root.get("data")).get("result")) {
+            Map<?, ?> item = (Map<?, ?>) o;
+            String uri = String.valueOf(((Map<?, ?>) item.get("metric")).get("uri"));
+            List<?> value = (List<?>) item.get("value");   // [时间戳, "数值"]
+            result.put(uri, Double.parseDouble(String.valueOf(value.get(1))));
+        }
+        return result;
+    }
+
+    static String clock(Instant instant) {
+        return LocalTime.ofInstant(instant, ZoneId.systemDefault()).format(HMS);
     }
 
     static String location(double lng, double lat) {
