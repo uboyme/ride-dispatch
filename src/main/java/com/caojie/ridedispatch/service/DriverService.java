@@ -12,11 +12,9 @@ import com.caojie.ridedispatch.mapper.DriverMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.geo.Point;
-
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
-
 
 import java.util.List;
 import java.util.Map;
@@ -25,6 +23,12 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 @RequiredArgsConstructor
 public class DriverService {
+    // GEOADD key XX CH lng lat member：只更新已经在 GEO 里的司机
+    // XX：不存在就什么都不做；CH：返回位置真的变了的成员数（1 = 更新了，0 = 不在 GEO 里或位置没变）
+    // 用 Lua 脚本发送，是为了让 Spring 按整数解析返回值（直接 connection.execute 会按字节数组解析而报错）
+    private static final RedisScript<Long> GEO_UPDATE_IF_PRESENT = RedisScript.of(
+            "return redis.call('GEOADD', KEYS[1], 'XX', 'CH', ARGV[1], ARGV[2], ARGV[3])", Long.class);
+
     private final DriverMapper driverMapper;
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
@@ -69,9 +73,8 @@ public class DriverService {
 
         redis.opsForGeo().add(properties.geoKey(driver.getServiceType()),
                 new Point(lng, lat), driverId.toString());
-        serviceTypeCache.put(driverId, driver.getServiceType());   // 新加
+        serviceTypeCache.put(driverId, driver.getServiceType());   // 上线时顺便记住，之后的上报直接走快路径
     }
-    // 上报位置：只有空闲司机才写 GEO
     // 上报位置：快路径只发一条 Redis 命令；判断不了时走慢路径，按 v1 原逻辑查 MySQL
     public void reportLocation(Long driverId, double lng, double lat) {
         // 快路径：知道服务类型，并且司机在 GEO 里（= 空闲），位置更新成功就结束
@@ -102,11 +105,8 @@ public class DriverService {
 
         redis.opsForGeo().remove(properties.geoKey(driver.getServiceType()), driverId.toString());
     }
-    // GEOADD key XX CH lng lat member：只更新已经在 GEO 里的司机
-// XX：不存在就什么都不做；CH：返回位置真的变了的成员数（1 = 更新了，0 = 不在 GEO 里或位置没变）
-    private static final RedisScript<Long> GEO_UPDATE_IF_PRESENT = RedisScript.of(
-            "return redis.call('GEOADD', KEYS[1], 'XX', 'CH', ARGV[1], ARGV[2], ARGV[3])", Long.class);
 
+    // 只在司机已经在 GEO 里（= 空闲）时更新位置；返回 true 表示更新成功
     private boolean geoUpdateIfPresent(String key, Long driverId, double lng, double lat) {
         Long changed = redis.execute(GEO_UPDATE_IF_PRESENT, List.of(key),
                 Double.toString(lng), Double.toString(lat), driverId.toString());

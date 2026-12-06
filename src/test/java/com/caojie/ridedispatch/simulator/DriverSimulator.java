@@ -296,6 +296,7 @@ public class DriverSimulator {
                         p99.getOrDefault(uri, Double.NaN) * 1000, uri);
             }
             System.out.println("服务端的直方图格子比模拟器粗，P99 有几毫秒误差；请求数和模拟器会差一点，因为 Prometheus 每 5 秒才抓一次，窗口边界对不齐");
+            printDbReport(seconds, at);
             printGcReport(seconds, at);
         } catch (Exception e) {
             System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
@@ -324,6 +325,20 @@ public class DriverSimulator {
             result.put(key, Double.parseDouble(String.valueOf(value.get(1))));
         }
         return result;
+    }
+
+    // 同一窗口里借了多少次数据库连接：每次查 MySQL 都要借一次，是"数据库访问量"最直接的指标
+    static void printDbReport(long seconds, long at) throws Exception {
+        Map<String, Double> acquires = queryBy(
+                "sum by (pool) (increase(hikaricp_connections_acquire_seconds_count[" + seconds + "s]))", "pool", at);
+        Map<String, Double> waitSeconds = queryBy(
+                "sum by (pool) (increase(hikaricp_connections_acquire_seconds_sum[" + seconds + "s]))", "pool", at);
+        System.out.println("===== 数据库连接（同一窗口）=====");
+        for (var e : acquires.entrySet()) {
+            double n = e.getValue();
+            double avgMs = n == 0 ? 0 : waitSeconds.getOrDefault(e.getKey(), 0.0) * 1000 / n;
+            System.out.printf(Locale.ROOT, "借出 %.0f 次（每秒 %.1f）｜平均拿到连接要等 %.2f ms%n", n, n / seconds, avgMs);
+        }
     }
 
     // 同一窗口里的垃圾回收：每种回收器的次数、总暂停、平均暂停
