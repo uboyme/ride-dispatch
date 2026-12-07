@@ -38,6 +38,12 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-redis</artifactId>
 		</dependency>
+		<!-- RabbitMQ：接单超时改用延迟消息。注意 Boot 4.2 起 starter-amqp 变成了通用 AMQP 1.0，
+		     RabbitTemplate、@RabbitListener 这套经典用法在 starter-rabbitmq 里 -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-rabbitmq</artifactId>
+		</dependency>
 
 		<dependency>
 			<groupId>com.mysql</groupId>

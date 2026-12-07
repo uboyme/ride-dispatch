@@ -6,6 +6,9 @@ spring:
   datasource:
     username: root
     driver-class-name: com.mysql.cj.jdbc.Driver
+  rabbitmq:
+    port: 5672
+    username: ride
 
 mybatis-plus:
   configuration:
