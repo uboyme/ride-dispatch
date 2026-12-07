@@ -1,0 +1,13 @@
+# 对照实验：还原 v1 的接单超时处理方式（每 5 秒扫一次，派单超过 15 秒就处理），和延迟消息比较超时误差。
+# 只在本地压测时叠加使用：
+#   docker compose -f docker-compose.yml -f docker-compose.bench.yml -f docker-compose.scan-only.yml up -d
+# 用 -f 指定文件时，.env 里的 COMPOSE_FILE 不生效，所以三个文件都要写上。
+#
+# 环境变量覆盖配置的命名规则：点换成下划线、去掉短横线、全部大写，
+# 比如 ride-dispatch.timeout-fallback-interval-ms → RIDEDISPATCH_TIMEOUTFALLBACKINTERVALMS
+services:
+  app:
+    environment:
+      SPRING_RABBITMQ_LISTENER_SIMPLE_AUTOSTARTUP: "false"   # 不启动消费者：消息照发，但没人处理
+      RIDEDISPATCH_TIMEOUTFALLBACKINTERVALMS: "5000"          # 扫描间隔改回 5 秒
+      RIDEDISPATCH_TIMEOUTFALLBACKGRACESECONDS: "0"           # 不留余量：超过 15 秒就处理
