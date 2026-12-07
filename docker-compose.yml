@@ -33,6 +33,30 @@ services:
       retries: 10
     mem_limit: 128m
 
+  rabbitmq:
+    image: rabbitmq:4.3-management     # 带管理页面的版本，方便观察队列和消息
+    restart: unless-stopped
+    # RabbitMQ 按"节点名 = rabbit@主机名"存数据。容器每次重建主机名都会变，
+    # 不固定的话重启后会找不到原来的数据目录，持久化的消息就丢了
+    hostname: rabbitmq
+    environment:
+      # 默认的 guest 用户只允许本机连接，应用在另一个容器里，必须另建用户
+      RABBITMQ_DEFAULT_USER: ride
+      RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD:?请在 .env 文件中设置 MQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq   # 持久化队列和消息
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/90-ride-dispatch.conf:ro   # 内存高水位等配置
+    ports:
+      # 管理页面只绑定本机地址：本地浏览器能打开，服务器上不对公网开放（要看就用 SSH 隧道）
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    # 空闲就占约 128MB；内存高水位在 rabbitmq/rabbitmq.conf 里按这个上限设成 230MiB
+    mem_limit: 384m
+
   app:
     build: .
     image: ride-dispatch
@@ -42,9 +66,12 @@ services:
         condition: service_healthy   # 等 MySQL 健康检查通过再启动
       redis:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: prod
       DB_PASSWORD: ${DB_PASSWORD}
+      MQ_PASSWORD: ${MQ_PASSWORD}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
       # JVM 按容器内存上限的 75% 分配堆内存（512M × 75% ≈ 384M）；
       # 初始堆也设为同样大小，避免启动时堆太小导致频繁 GC（见 docs/BENCHMARK.md 优化 1）
@@ -76,3 +103,4 @@ services:
 
 volumes:
   mysql-data:
+  rabbitmq-data:

@@ -7,6 +7,9 @@ spring:
     redis:
       host: ${REDIS_HOST:redis}
       port: 6379
+  rabbitmq:
+    host: ${MQ_HOST:rabbitmq}
+    password: ${MQ_PASSWORD}   # 和数据库密码一样，不给默认值
 
 # Swagger 默认关闭（生产不暴露接口清单），演示环境可设 SWAGGER_ENABLED=true 打开
 springdoc:

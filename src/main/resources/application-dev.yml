@@ -6,6 +6,9 @@ spring:
     redis:
       host: localhost
       port: 6379
+  rabbitmq:
+    host: localhost
+    password: ${MQ_PASSWORD:ride}
 
 # 打印 SQL：把 mapper 包的日志级别调到 debug
 logging:

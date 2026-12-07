@@ -1,7 +1,7 @@
 # 压测专用：模拟 2 核云服务器。只在本地压测时叠加使用，不影响正常部署：
 #   docker compose -f docker-compose.yml -f docker-compose.bench.yml --profile monitoring up -d
 #
-# 用 cpuset 把三个服务都固定在同一组 2 个 CPU 核心上，让它们像在云服务器上一样"抢"这 2 个核。
+# 用 cpuset 把被测的服务都固定在同一组 2 个 CPU 核心上，让它们像在云服务器上一样"抢"这 2 个核。
 # 不用 cpus: 2 是因为 cpus 只限制每个容器各自最多用多少，三个容器加起来仍可能用到 6 个核。
 # Prometheus、Grafana 和模拟器不受限制，跑在其他核心上，不和被测服务抢 CPU。
 # 内存上限沿用 docker-compose.yml 里的配置，和云服务器一致。
@@ -9,6 +9,8 @@ services:
   mysql:
     cpuset: "0,1"
   redis:
+    cpuset: "0,1"
+  rabbitmq:
     cpuset: "0,1"
   app:
     cpuset: "0,1"
