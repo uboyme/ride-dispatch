@@ -15,7 +15,8 @@ public record RideDispatchProperties(
         int candidateDriverLimit,
         String geoKeyPrefix,
         long acceptTimeoutSeconds,
-        long dispatchGiveUpMinutes) {
+        long dispatchGiveUpMinutes,
+        long timeoutFallbackGraceSeconds) {
 
     public String geoKey(ServiceType serviceType) {
         return geoKeyPrefix + serviceType.getCode();

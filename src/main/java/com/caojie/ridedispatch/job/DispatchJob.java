@@ -16,8 +16,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 派单定时任务：处理接单超时，并重试派不出去的订单。
- * v1 用定时扫描实现，最多有一个扫描间隔的延迟；v3 计划换成延迟消息，到点精确触发。
+ * 派单定时任务：重试派不出去的订单；接单超时由延迟消息处理，这里只做兜底。
  */
 @Slf4j
 @Component
@@ -30,23 +29,23 @@ public class DispatchJob {
     private final DispatchService dispatchService;
     private final RideDispatchProperties properties;
 
-    // 上一轮执行完，隔一个扫描间隔再执行下一轮，不会两轮重叠
-    @Scheduled(fixedDelayString = "${ride-dispatch.scan-interval-ms:5000}")
-    public void scan() {
-        LocalDateTime now = LocalDateTime.now();
-        handleAcceptTimeouts(now);
-        retryPendingOrders(now);
-    }
 
-    // 1. 派出去超过超时时间还没接单的订单
-    private void handleAcceptTimeouts(LocalDateTime now) {
+    // 接单超时的兜底：正常由延迟消息在第 15 秒处理，这里只捡消息丢失的订单
+    @Scheduled(fixedDelayString = "${ride-dispatch.timeout-fallback-interval-ms:30000}")
+    public void handleAcceptTimeouts() {
+        // 超时 + 余量：只处理消息早就该处理、却还没处理的订单
+        LocalDateTime deadline = LocalDateTime.now().minusSeconds(
+                properties.acceptTimeoutSeconds() + properties.timeoutFallbackGraceSeconds());
         List<RideOrder> timeouts = orderMapper.selectList(new LambdaQueryWrapper<RideOrder>()
                 .eq(RideOrder::getStatus, OrderStatus.DISPATCHED)
-                .lt(RideOrder::getDispatchedAt, now.minusSeconds(properties.acceptTimeoutSeconds()))
+                .lt(RideOrder::getDispatchedAt, deadline)
                 .last("LIMIT " + BATCH_SIZE));
         for (RideOrder order : timeouts) {
             try {
-                orderService.handleAcceptTimeout(order.getId(), order.getDriverId());
+                if (orderService.handleAcceptTimeout(order.getId(), order.getDriverId())) {
+                    // 正常情况下不该走到这里；出现这条日志，说明有消息丢了
+                    log.warn("兜底扫描处理了接单超时 orderId={}，延迟消息可能丢失", order.getId());
+                }
             } catch (Exception e) {
                 // 单个订单出错不影响其他订单，下一轮会再试
                 log.warn("处理接单超时失败 orderId={}", order.getId(), e);
@@ -56,8 +55,9 @@ public class DispatchJob {
 
     // 2. 还在待派单的订单：太久就系统取消，否则重试派单
     // 查询条件 status + ORDER BY created_at 正好用上联合索引 idx_status_created
-    private void retryPendingOrders(LocalDateTime now) {
-        LocalDateTime giveUpBefore = now.minusMinutes(properties.dispatchGiveUpMinutes());
+    @Scheduled(fixedDelayString = "${ride-dispatch.pending-retry-interval-ms:5000}")
+    public void retryPendingOrders() {
+        LocalDateTime giveUpBefore = LocalDateTime.now().minusMinutes(properties.dispatchGiveUpMinutes());
         List<RideOrder> pending = orderMapper.selectList(new LambdaQueryWrapper<RideOrder>()
                 .eq(RideOrder::getStatus, OrderStatus.PENDING_DISPATCH)
                 .orderByAsc(RideOrder::getCreatedAt)
