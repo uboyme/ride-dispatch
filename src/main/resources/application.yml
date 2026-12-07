@@ -9,6 +9,21 @@ spring:
   rabbitmq:
     port: 5672
     username: ride
+    # 保险 1：发布确认。RabbitMQ 收到并存好消息后会回一个确认，收不到就记日志
+    publisher-confirm-type: correlated
+    # 消息路由不到任何队列时退回给我们（默认会被悄悄丢掉）
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        # 保险 2：处理成功才确认。抛异常时最多试 3 次，仍失败就丢弃，交给兜底扫描
+        acknowledge-mode: auto
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-retries: 2
+          initial-interval: 1s
 
 mybatis-plus:
   configuration:
