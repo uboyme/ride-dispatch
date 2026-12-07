@@ -45,6 +45,7 @@ services:
       RABBITMQ_DEFAULT_PASS: ${MQ_PASSWORD:?请在 .env 文件中设置 MQ_PASSWORD}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq   # 持久化队列和消息
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/90-ride-dispatch.conf:ro   # 内存高水位等配置
     ports:
       # 管理页面只绑定本机地址：本地浏览器能打开，服务器上不对公网开放（要看就用 SSH 隧道）
       - "127.0.0.1:15672:15672"
@@ -53,8 +54,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    # RabbitMQ 用到内存上限的 60%（内存高水位）时会阻塞所有发送方。实测空闲就占约 128MB，
-    # 256m 的话水位只有约 154MB，余量太小；调到 384m，水位约 230MB
+    # 空闲就占约 128MB；内存高水位在 rabbitmq/rabbitmq.conf 里按这个上限设成 230MiB
     mem_limit: 384m
 
   app:
