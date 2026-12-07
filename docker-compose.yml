@@ -53,7 +53,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    mem_limit: 256m
+    # RabbitMQ 用到内存上限的 60%（内存高水位）时会阻塞所有发送方。实测空闲就占约 128MB，
+    # 256m 的话水位只有约 154MB，余量太小；调到 384m，水位约 230MB
+    mem_limit: 384m
 
   app:
     build: .
