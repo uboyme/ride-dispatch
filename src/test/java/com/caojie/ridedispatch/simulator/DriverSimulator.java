@@ -8,6 +8,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,9 +21,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -33,6 +38,8 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * <p>先启动项目，再运行这个类的 main 方法。参数用 JVM 参数覆盖（IDEA：Run Configuration → VM options），例如：
  * <pre>-Ddrivers=500 -Dseconds=180 -Dwarmup=30 -Dramp=20</pre>
+ *
+ * <p>两种模式（-Dmode）：push（默认）= 司机通过 WebSocket 接收新订单等通知；poll = 司机每轮轮询当前订单（v2 的做法），用来对比。
  */
 public class DriverSimulator {
 
@@ -45,6 +52,7 @@ public class DriverSimulator {
     static final int RAMP_SECONDS = Integer.getInteger("ramp", 10);              // 司机在多少秒内陆续上线
     static final long ORDER_INTERVAL_MS = Long.getLong("orderIntervalMs", 2000); // 乘客多久下一单
     static final long REPORT_INTERVAL_MS = Long.getLong("reportIntervalMs", 3000); // 司机多久上报一次位置
+    static final boolean PUSH_MODE = !"poll".equals(System.getProperty("mode", "push")); // push：WebSocket 推送；poll：轮询
     static final double CENTER_LNG = 116.400, CENTER_LAT = 39.910;
     static final double ACCEPT_RATE = 0.7;          // 70% 接单
     static final double REJECT_RATE = 0.15;         // 15% 拒单，剩下 15% 不理，等着超时
@@ -69,6 +77,13 @@ public class DriverSimulator {
     static final AtomicInteger ignored = new AtomicInteger();
     static final AtomicInteger completed = new AtomicInteger();
     static final AtomicInteger reOnline = new AtomicInteger();
+    // 推送模式：收到的各类推送、WebSocket 连接次数（超过司机数的部分就是重连）
+    static final AtomicInteger pushNewOrder = new AtomicInteger();
+    static final AtomicInteger pushTimeout = new AtomicInteger();
+    static final AtomicInteger pushCancelled = new AtomicInteger();
+    static final AtomicInteger wsConnects = new AtomicInteger();
+    // 新订单的推送延迟：派单时刻 → 司机收到（只统计预热之后）
+    static final EndpointStats PUSH_LATENCY = new EndpointStats();
     static final AtomicInteger errors = new AtomicInteger();
 
     // ===== 接口耗时统计（只统计预热之后） =====
@@ -82,8 +97,9 @@ public class DriverSimulator {
         if (DRIVER_COUNT < 1 || DRIVER_COUNT > 9999) throw new IllegalArgumentException("drivers 必须在 1～9999 之间");
         if (WARMUP_SECONDS >= RUN_SECONDS) throw new IllegalArgumentException("warmup 必须小于 seconds");
         if (RAMP_SECONDS > WARMUP_SECONDS) System.out.println("提醒：ramp 大于 warmup，统计开始时还有司机没上线");
-        System.out.printf("目标 %s｜司机 %d｜运行 %d 秒（前 %d 秒预热，司机在 %d 秒内陆续上线）%n",
-                BASE_URL, DRIVER_COUNT, RUN_SECONDS, WARMUP_SECONDS, RAMP_SECONDS);
+        System.out.printf("目标 %s｜司机 %d｜运行 %d 秒（前 %d 秒预热，司机在 %d 秒内陆续上线）｜模式 %s%n",
+                BASE_URL, DRIVER_COUNT, RUN_SECONDS, WARMUP_SECONDS, RAMP_SECONDS,
+                PUSH_MODE ? "push（WebSocket 推送）" : "poll（轮询）");
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 1; i <= DRIVER_COUNT; i++) {
@@ -109,60 +125,68 @@ public class DriverSimulator {
         System.out.println("===== 模拟结束 =====");
         printStats();
         printReport();
+        printPushReport();
         printServerReport();
     }
 
     private static void runDriver(int no) {
         long driverId;
-        double lng = CENTER_LNG + random(-0.02, 0.02);
-        double lat = CENTER_LAT + random(-0.02, 0.02);
+        double[] pos = {CENTER_LNG + random(-0.02, 0.02), CENTER_LAT + random(-0.02, 0.02)};
 
         // 0. 按编号错开上线时间，避免所有司机同一瞬间涌入
         try {
             Thread.sleep(RAMP_SECONDS * 1000L * (no - 1) / DRIVER_COUNT);
             driverId = createDriver(no);
-            post("/drivers/" + driverId + "/online", location(lng, lat));
+            post("/drivers/" + driverId + "/online", location(pos[0], pos[1]));
         } catch (Exception e) {
             reportError("司机 " + no + " 创建或上线失败，放弃这个司机", e);
             return;
         }
+        if (PUSH_MODE) runDriverPush(no, driverId, pos);
+        else runDriverPoll(no, driverId, pos);
+    }
 
+    // 稍微移动一下，上报位置
+    static void reportLocation(long driverId, double[] pos) throws Exception {
+        pos[0] += random(-0.0005, 0.0005);
+        pos[1] += random(-0.0005, 0.0005);
+        post("/drivers/" + driverId + "/location", location(pos[0], pos[1]));
+    }
+
+    // 收到派给自己的单：按比例接单、拒单或不理（不理就等着超时）
+    static void decide(long driverId, long orderId) throws Exception {
+        double r = ThreadLocalRandom.current().nextDouble();
+        if (r < ACCEPT_RATE) {
+            runTrip(driverId, orderId);
+        } else if (r < ACCEPT_RATE + REJECT_RATE) {
+            post("/orders/" + orderId + "/reject?driverId=" + driverId, null);
+            rejected.incrementAndGet();
+        } else {
+            ignored.incrementAndGet();
+        }
+    }
+
+    // ===== 轮询模式（v2 的做法）：每 3 秒上报位置 + 查当前订单，每 5 轮查一次自己的状态 =====
+    static void runDriverPoll(int no, long driverId, double[] pos) {
         long ignoredOrderId = -1;   // 决定不理的那一单，避免下一轮又重新决定
         int loop = 0;
         while (running) {
             // 每一轮单独 try-catch：这一轮出错只记一次错误，下一轮继续，司机不会因此"消失"
             try {
-                // 1. 稍微移动一下，上报位置
-                lng += random(-0.0005, 0.0005);
-                lat += random(-0.0005, 0.0005);
-                post("/drivers/" + driverId + "/location", location(lng, lat));
+                reportLocation(driverId, pos);
 
-                // 2. 看看有没有派给我的新单
+                // 看看有没有派给我的新单
                 JsonNode order = get("/drivers/" + driverId + "/current-order").path("data");
                 if (order.isObject() && order.path("status").asInt() == 20) {
                     long orderId = order.path("id").asLong();
                     if (orderId != ignoredOrderId) {
-                        double r = ThreadLocalRandom.current().nextDouble();
-                        if (r < ACCEPT_RATE) {
-                            runTrip(driverId, orderId);
-                        } else if (r < ACCEPT_RATE + REJECT_RATE) {
-                            post("/orders/" + orderId + "/reject?driverId=" + driverId, null);
-                            rejected.incrementAndGet();
-                        } else {
-                            ignoredOrderId = orderId;
-                            ignored.incrementAndGet();
-                        }
+                        ignoredOrderId = orderId;   // 不管接、拒还是不理，这一单都只决定一次
+                        decide(driverId, orderId);
                     }
                 }
 
-                // 3. 每 5 轮看一次自己是不是被系统设为离线了，是的话重新上线
-                if (++loop % 5 == 0) {
-                    int status = get("/drivers/" + driverId).path("data").path("status").asInt();
-                    if (status == 0) {
-                        post("/drivers/" + driverId + "/online", location(lng, lat));
-                        reOnline.incrementAndGet();
-                    }
-                }
+                // 每 5 轮看一次自己是不是被系统设为离线了，是的话重新上线
+                if (++loop % 5 == 0) checkOnline(driverId, pos);
             } catch (InterruptedException e) {
                 return;
             } catch (Exception e) {
@@ -174,6 +198,115 @@ public class DriverSimulator {
             } catch (InterruptedException e) {
                 return;
             }
+        }
+    }
+
+    // 被系统设为离线（接单超时）就重新上线
+    static void checkOnline(long driverId, double[] pos) throws Exception {
+        int status = get("/drivers/" + driverId).path("data").path("status").asInt();
+        if (status == 0) {
+            post("/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+            reOnline.incrementAndGet();
+        }
+    }
+
+    // ===== 推送模式：每 3 秒上报位置；新订单、超时、取消都由服务端通过 WebSocket 推过来 =====
+    static void runDriverPush(int no, long driverId, double[] pos) {
+        BlockingQueue<JsonNode> inbox = new LinkedBlockingQueue<>();   // 收到的推送，由司机线程逐条处理
+        WebSocket ws = null;
+        long nextReportAt = 0;
+        while (running) {
+            try {
+                // 没连上或连接断了：连接，然后主动查一次状态和当前订单，补上断线期间错过的推送
+                if (ws == null || ws.isInputClosed()) {
+                    ws = connect(driverId, inbox);
+                    resync(driverId, pos);
+                }
+                long now = System.currentTimeMillis();
+                if (now >= nextReportAt) {
+                    reportLocation(driverId, pos);
+                    nextReportAt = now + REPORT_INTERVAL_MS;
+                }
+                // 等推送，最多等到下次该上报位置的时候
+                JsonNode msg = inbox.poll(Math.max(1, nextReportAt - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                if (msg != null) handlePush(driverId, pos, msg);
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                reportError("司机 " + no + " 本轮出错", e);
+                try {
+                    Thread.sleep(1000);   // 出错（比如连不上）稍等再试，避免空转
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+        }
+        if (ws != null) ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye");
+    }
+
+    static WebSocket connect(long driverId, BlockingQueue<JsonNode> inbox) throws Exception {
+        URI uri = URI.create(BASE_URL.replaceFirst("^http", "ws") + "/ws/driver?driverId=" + driverId);
+        WebSocket ws = http.newWebSocketBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .buildAsync(uri, new PushListener(inbox))
+                .get(10, TimeUnit.SECONDS);
+        wsConnects.incrementAndGet();
+        return ws;
+    }
+
+    // 刚连上时：如果之前被设为离线就重新上线；如果有派给自己、还没处理的单，按新单处理
+    static void resync(long driverId, double[] pos) throws Exception {
+        checkOnline(driverId, pos);
+        JsonNode order = get("/drivers/" + driverId + "/current-order").path("data");
+        if (order.isObject() && order.path("status").asInt() == 20) {
+            decide(driverId, order.path("id").asLong());
+        }
+    }
+
+    static void handlePush(long driverId, double[] pos, JsonNode msg) throws Exception {
+        long orderId = msg.path("orderId").asLong();
+        switch (msg.path("type").asString()) {
+            case "NEW_ORDER" -> {
+                pushNewOrder.incrementAndGet();
+                if (measuring) {
+                    // 派单时刻由服务端记录、收到时刻由模拟器记录，两边时钟只能精确到毫秒级
+                    long latencyMs = Math.max(0, System.currentTimeMillis() - msg.path("eventAtMillis").asLong());
+                    PUSH_LATENCY.record(latencyMs * 1000, 200);
+                }
+                decide(driverId, orderId);
+            }
+            case "ORDER_TIMEOUT" -> {   // 超时没接，被系统设为离线了：重新上线
+                pushTimeout.incrementAndGet();
+                post("/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+                reOnline.incrementAndGet();
+            }
+            case "ORDER_CANCELLED" -> pushCancelled.incrementAndGet();   // 模拟器不会取消订单，收到了只计数
+            default -> { }
+        }
+    }
+
+    // 接收 WebSocket 消息：一条消息可能分几段到达，拼完整了再放进收件箱
+    static final class PushListener implements WebSocket.Listener {
+        final BlockingQueue<JsonNode> inbox;
+        final StringBuilder buffer = new StringBuilder();
+
+        PushListener(BlockingQueue<JsonNode> inbox) {
+            this.inbox = inbox;
+        }
+
+        @Override
+        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+            buffer.append(data);
+            if (last) {
+                try {
+                    inbox.add(json.readTree(buffer.toString()));
+                } catch (Exception e) {
+                    reportError("推送消息解析失败", e);
+                }
+                buffer.setLength(0);
+            }
+            ws.request(1);   // 告诉客户端可以再接收下一段（流量控制）
+            return null;
         }
     }
 
@@ -273,6 +406,18 @@ public class DriverSimulator {
         }
         System.out.printf(Locale.ROOT, "%8d %8.1f   合计%n", total, total / seconds);
         System.out.println("4xx 多数是正常的业务冲突（如接单时订单已被改派返回 409）；5xx 包括服务端错误和超时、连接失败");
+    }
+
+    // 推送模式：收到了多少推送、重连了多少次、新订单从派单到司机收到用了多久
+    static void printPushReport() {
+        if (!PUSH_MODE) return;
+        System.out.println("===== 推送（整个运行期间的次数；延迟只统计预热之后）=====");
+        System.out.printf("新订单 %d｜超时收回 %d｜乘客取消 %d｜WebSocket 连接 %d 次（司机 %d 个，多出来的是重连）%n",
+                pushNewOrder.get(), pushTimeout.get(), pushCancelled.get(), wsConnects.get(), DRIVER_COUNT);
+        System.out.printf(Locale.ROOT, "新订单推送延迟（派单 → 司机收到）：%d 次｜avg %.1f｜p50 %.1f｜p99 %.1f｜max %.1f ms%n",
+                PUSH_LATENCY.count.sum(), PUSH_LATENCY.avgMs(), PUSH_LATENCY.percentileMs(0.5),
+                PUSH_LATENCY.percentileMs(0.99), PUSH_LATENCY.maxMs());
+        System.out.println("派单时刻由服务端记录、收到时刻由模拟器记录，两边时钟不同，只能精确到毫秒级");
     }
 
     // 同一个统计窗口里，服务端自己统计的耗时（不含网络和模拟器开销），直接从 Prometheus 查，和上面的客户端数据对照
