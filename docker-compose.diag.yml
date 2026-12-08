@@ -1,0 +1,12 @@
+# 诊断用：应用的运行镜像换成完整 JDK，容器里就有 jcmd，可以直接看堆里都是些什么对象。
+# 只在本地排查问题时叠加使用（用 -f 时 .env 里的 COMPOSE_FILE 不生效，所以要把文件都写上）：
+#   docker compose -f docker-compose.yml -f docker-compose.bench.yml -f docker-compose.diag.yml up -d --build app
+#   docker compose exec app jcmd 1 GC.class_histogram
+# GC.class_histogram 会先做一次 Full GC，再按类统计还活着的对象：每个类有多少个实例、一共占多少字节。
+services:
+  app:
+    build:
+      args:
+        # 构建阶段用的 Maven 镜像里就是完整 JDK（带 jcmd），本地已经有了，不用再下载
+        RUNTIME_IMAGE: maven:3.9-eclipse-temurin-21
+    image: ride-dispatch-diag   # 换个镜像名，不覆盖平时用的 ride-dispatch

@@ -14,6 +14,9 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class RideDispatchApplication {
 
 	public static void main(String[] args) {
+		// Tomcat WebSocket 内部缓冲区默认 8KB（读取帧、发送消息），每条连接都有。
+		// 我们的推送只有几百字节，调到 2KB。必须在 Tomcat 加载之前设置，所以放在最前面
+		System.setProperty("org.apache.tomcat.websocket.DEFAULT_BUFFER_SIZE", "2048");
 		SpringApplication.run(RideDispatchApplication.class, args);
 	}
 
