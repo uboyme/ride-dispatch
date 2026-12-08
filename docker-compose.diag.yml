@@ -7,5 +7,6 @@ services:
   app:
     build:
       args:
-        RUNTIME_IMAGE: eclipse-temurin:21-jdk
+        # 构建阶段用的 Maven 镜像里就是完整 JDK（带 jcmd），本地已经有了，不用再下载
+        RUNTIME_IMAGE: maven:3.9-eclipse-temurin-21
     image: ride-dispatch-diag   # 换个镜像名，不覆盖平时用的 ride-dispatch
