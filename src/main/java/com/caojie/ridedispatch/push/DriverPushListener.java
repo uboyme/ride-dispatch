@@ -1,6 +1,7 @@
 package com.caojie.ridedispatch.push;
 
 import com.caojie.ridedispatch.service.OrderDispatchedEvent;
+import com.caojie.ridedispatch.service.OrderRevokedEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -15,5 +16,11 @@ public class DriverPushListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onOrderDispatched(OrderDispatchedEvent event) {
         handler.send(event.driverId(), new DriverPush("NEW_ORDER", event.orderId(), event.dispatchedAtMillis()));
+    }
+
+    // 订单被收回（超时 / 乘客取消）：通知原来的司机
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onOrderRevoked(OrderRevokedEvent event) {
+        handler.send(event.driverId(), new DriverPush(event.type(), event.orderId(), System.currentTimeMillis()));
     }
 }

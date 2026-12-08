@@ -15,6 +15,7 @@ import com.caojie.ridedispatch.mapper.DriverMapper;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,7 @@ public class OrderService {
     private final OrderRejectMapper rejectMapper;
     private final DispatchService dispatchService;
     private final RideDispatchProperties properties;
+    private final ApplicationEventPublisher eventPublisher;
 
     // 乘客下单：创建订单，然后立刻派单
     // 不加事务：订单先落库，派单失败时订单停在待派单，由定时任务重试
@@ -177,6 +179,7 @@ public class OrderService {
                     .set(Driver::getStatus, DriverStatus.AVAILABLE)
                     .eq(Driver::getId, order.getDriverId())
                     .in(Driver::getStatus, DriverStatus.DISPATCHED, DriverStatus.IN_SERVICE));
+            eventPublisher.publishEvent(new OrderRevokedEvent(orderId, order.getDriverId(), "ORDER_CANCELLED"));
         }
         return orderMapper.selectById(orderId);
     }
@@ -204,6 +207,7 @@ public class OrderService {
                 .set(Driver::getStatus, DriverStatus.OFFLINE)
                 .eq(Driver::getId, driverId)
                 .eq(Driver::getStatus, DriverStatus.DISPATCHED));
+        eventPublisher.publishEvent(new OrderRevokedEvent(orderId, driverId, "ORDER_TIMEOUT"));
         return true;
     }
 
