@@ -1,3 +1,6 @@
+# 运行阶段用的镜像。平时用只有 JRE 的小镜像；排查内存问题时换成完整 JDK（带 jcmd），见 docker-compose.diag.yml
+ARG RUNTIME_IMAGE=eclipse-temurin:21-jre
+
 # ===== 第一阶段：编译打包（"工厂"）=====
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /build
@@ -17,7 +20,7 @@ RUN cp target/*.jar application.jar && \
     java -Djarmode=tools -jar application.jar extract --layers --destination extracted
 
 # ===== 第二阶段：运行（干净的小镜像，只有 JRE）=====
-FROM eclipse-temurin:21-jre
+FROM ${RUNTIME_IMAGE}
 WORKDIR /app
 
 # 容器默认是 UTC 时区，不设的话 Java 里的 LocalDateTime.now() 会慢 8 小时

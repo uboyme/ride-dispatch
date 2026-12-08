@@ -537,12 +537,21 @@ public class DriverSimulator {
                 "job", at);
         Map<String, Double> limit = queryBy(
                 "sum by (job) (jvm_memory_max_bytes{area=\"heap\"})", "job", at);
+        // Tomcat 8080 端口同时保持的 TCP 连接数（WebSocket 长连接 + HTTP 连接），上限默认 8192
+        Map<String, Double> conns = queryBy(
+                "max_over_time(tomcat_connections_current_connections{name=~\".*8080.*\"}" + range + ")", "name", at);
+        Map<String, Double> connsMax = queryBy(
+                "tomcat_connections_config_max_connections{name=~\".*8080.*\"}", "name", at);
         System.out.println("===== 堆内存（同一窗口）=====");
         for (var e : min.entrySet()) {
             String job = e.getKey();
             System.out.printf(Locale.ROOT, "堆已用：最低 %.0f MB，最高 %.0f MB｜老年代最高 %.0f MB｜堆上限 %.0f MB%n",
                     e.getValue() / 1048576, max.getOrDefault(job, Double.NaN) / 1048576,
                     old.getOrDefault(job, Double.NaN) / 1048576, limit.getOrDefault(job, Double.NaN) / 1048576);
+        }
+        for (var e : conns.entrySet()) {
+            System.out.printf(Locale.ROOT, "Tomcat 连接数（%s）：最高 %.0f｜上限 %.0f%n",
+                    e.getKey(), e.getValue(), connsMax.getOrDefault(e.getKey(), Double.NaN));
         }
     }
 
