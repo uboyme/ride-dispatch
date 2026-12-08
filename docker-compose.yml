@@ -75,7 +75,9 @@ services:
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
       # JVM 按容器内存上限的 75% 分配堆内存（512M × 75% ≈ 384M）；
       # 初始堆也设为同样大小，避免启动时堆太小导致频繁 GC（见 docs/BENCHMARK.md 优化 1）
-      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75
+      # ExitOnOutOfMemoryError：堆内存耗尽时直接退出，由 restart 策略拉起新进程。
+      # 不加的话，OOM 只会杀死抛出它的那个线程（比如 Tomcat 接收连接的线程），进程还活着却不再接收请求，变成"僵尸"
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
     ports:
       - "8080:8080"
     mem_limit: 512m

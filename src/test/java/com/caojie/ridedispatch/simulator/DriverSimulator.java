@@ -215,6 +215,7 @@ public class DriverSimulator {
         BlockingQueue<JsonNode> inbox = new LinkedBlockingQueue<>();   // 收到的推送，由司机线程逐条处理
         WebSocket ws = null;
         long nextReportAt = 0;
+        int failures = 0;   // 连续出错次数，用来计算退避时间
         while (running) {
             try {
                 // 没连上或连接断了：连接，然后主动查一次状态和当前订单，补上断线期间错过的推送
@@ -230,18 +231,27 @@ public class DriverSimulator {
                 // 等推送，最多等到下次该上报位置的时候
                 JsonNode msg = inbox.poll(Math.max(1, nextReportAt - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
                 if (msg != null) handlePush(driverId, pos, msg);
+                failures = 0;
             } catch (InterruptedException e) {
                 return;
             } catch (Exception e) {
                 reportError("司机 " + no + " 本轮出错", e);
                 try {
-                    Thread.sleep(1000);   // 出错（比如连不上）稍等再试，避免空转
+                    Thread.sleep(backoffMillis(++failures));
                 } catch (InterruptedException ie) {
                     return;
                 }
             }
         }
         if (ws != null) ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye");
+    }
+
+    // 指数退避 + 随机抖动：连续失败 1、2、3… 次后，分别等约 1、2、4… 秒，最多约 30 秒。
+    // 如果所有司机都固定 1 秒后重连，服务端一出问题，几千个连接就会同时反复冲上来（重连风暴），让它更难恢复；
+    // 随机抖动让大家错开重连的时刻
+    static long backoffMillis(int failures) {
+        long base = Math.min(30_000L, 1000L << Math.min(failures - 1, 5));
+        return base / 2 + ThreadLocalRandom.current().nextLong(base / 2 + 1);
     }
 
     static WebSocket connect(long driverId, BlockingQueue<JsonNode> inbox) throws Exception {
