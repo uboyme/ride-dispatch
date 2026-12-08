@@ -456,6 +456,7 @@ public class DriverSimulator {
             printDbReport(seconds, at);
             printGcReport(seconds, at);
             printTimeoutReport(at);
+            printHeapReport(seconds, at);
         } catch (Exception e) {
             System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
         }
@@ -521,6 +522,28 @@ public class DriverSimulator {
                     e.getKey(), n, avgMs, max.getOrDefault(e.getKey(), Double.NaN) * 1000);
         }
         System.out.println("mq = 延迟消息，scan = 定时扫描；次数由 Prometheus 按采样推算，可能带小数误差");
+    }
+
+    // 同一窗口里的堆内存。"最低"约等于刚做完 GC 时的占用，接近真正还活着的对象；
+    // 长连接这类一直存在的对象会被晋升到老年代，所以对比推送和轮询两种模式的老年代，能估算出每条连接占多少内存
+    static void printHeapReport(long seconds, long at) throws Exception {
+        String range = "[" + seconds + "s:5s]";
+        Map<String, Double> min = queryBy(
+                "min_over_time(sum by (job) (jvm_memory_used_bytes{area=\"heap\"})" + range + ")", "job", at);
+        Map<String, Double> max = queryBy(
+                "max_over_time(sum by (job) (jvm_memory_used_bytes{area=\"heap\"})" + range + ")", "job", at);
+        Map<String, Double> old = queryBy(
+                "max_over_time(sum by (job) (jvm_memory_used_bytes{area=\"heap\",id=~\"Tenured Gen|.*Old Gen\"})" + range + ")",
+                "job", at);
+        Map<String, Double> limit = queryBy(
+                "sum by (job) (jvm_memory_max_bytes{area=\"heap\"})", "job", at);
+        System.out.println("===== 堆内存（同一窗口）=====");
+        for (var e : min.entrySet()) {
+            String job = e.getKey();
+            System.out.printf(Locale.ROOT, "堆已用：最低 %.0f MB，最高 %.0f MB｜老年代最高 %.0f MB｜堆上限 %.0f MB%n",
+                    e.getValue() / 1048576, max.getOrDefault(job, Double.NaN) / 1048576,
+                    old.getOrDefault(job, Double.NaN) / 1048576, limit.getOrDefault(job, Double.NaN) / 1048576);
+        }
     }
 
     // 同一窗口里的垃圾回收：每种回收器的次数、总暂停、平均暂停
