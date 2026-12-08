@@ -184,15 +184,15 @@ public class OrderService {
     // 接单超时：订单退回待派单，记一条超时拒单，司机设为离线
     // 司机不响应多半是没信号或人走开了，设为离线避免继续给他派单；他回来后需要手动重新上线
     @Transactional
-    public void handleAcceptTimeout(Long orderId, Long driverId) {
+    public boolean handleAcceptTimeout(Long orderId, Long driverId) {
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
                 .set(RideOrder::getStatus, OrderStatus.PENDING_DISPATCH)
                 .set(RideOrder::getDriverId, null)
                 .eq(RideOrder::getId, orderId)
                 .eq(RideOrder::getStatus, OrderStatus.DISPATCHED)
                 .eq(RideOrder::getDriverId, driverId));
-        // 影响 0 行：司机刚好接单了，或者订单被取消了，都不用处理
-        if (rows == 0) return;
+        // 影响 0 行：司机刚好接单了，或者订单被乘客取消了，都不用处理
+        if (rows == 0)  return false;
 
         OrderReject reject = new OrderReject();
         reject.setOrderId(orderId);
@@ -204,6 +204,7 @@ public class OrderService {
                 .set(Driver::getStatus, DriverStatus.OFFLINE)
                 .eq(Driver::getId, driverId)
                 .eq(Driver::getStatus, DriverStatus.DISPATCHED));
+        return true;
     }
 
     // 查询司机当前进行中的订单（司机端轮询用）

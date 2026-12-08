@@ -300,6 +300,7 @@ public class DriverSimulator {
             System.out.println("服务端的直方图格子比模拟器粗，P99 有几毫秒误差；请求数和模拟器会差一点，因为 Prometheus 每 5 秒才抓一次，窗口边界对不齐");
             printDbReport(seconds, at);
             printGcReport(seconds, at);
+            printTimeoutReport(at);
         } catch (Exception e) {
             System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
         }
@@ -341,6 +342,30 @@ public class DriverSimulator {
             double avgMs = n == 0 ? 0 : waitSeconds.getOrDefault(e.getKey(), 0.0) * 1000 / n;
             System.out.printf(Locale.ROOT, "借出 %.0f 次（每秒 %.1f）｜平均拿到连接要等 %.2f ms%n", n, n / seconds, avgMs);
         }
+    }
+
+    // 接单超时的处理误差 = 实际判定超时的时刻 -（派单时刻 + 超时时间）。
+    // 超时次数少（每轮十几次），所以统计整个运行期间而不只是统计窗口。source：mq = 延迟消息，scan = 定时扫描
+    static void printTimeoutReport(long at) throws Exception {
+        String range = "[" + RUN_SECONDS + "s]";
+        Map<String, Double> count = queryBy(
+                "sum by (source) (increase(ride_accept_timeout_error_seconds_count" + range + "))", "source", at);
+        Map<String, Double> total = queryBy(
+                "sum by (source) (increase(ride_accept_timeout_error_seconds_sum" + range + "))", "source", at);
+        Map<String, Double> max = queryBy(
+                "max by (source) (max_over_time(ride_accept_timeout_error_seconds_max" + range + "))", "source", at);
+        System.out.println("===== 接单超时处理误差（整个运行期间）=====");
+        if (count.isEmpty()) {
+            System.out.println("没有查到接单超时的记录");
+            return;
+        }
+        for (var e : count.entrySet()) {
+            double n = e.getValue();
+            double avgMs = n == 0 ? 0 : total.getOrDefault(e.getKey(), 0.0) * 1000 / n;
+            System.out.printf(Locale.ROOT, "%-5s 约 %3.0f 次｜平均晚 %8.1f ms｜最多晚 %8.1f ms%n",
+                    e.getKey(), n, avgMs, max.getOrDefault(e.getKey(), Double.NaN) * 1000);
+        }
+        System.out.println("mq = 延迟消息，scan = 定时扫描；次数由 Prometheus 按采样推算，可能带小数误差");
     }
 
     // 同一窗口里的垃圾回收：每种回收器的次数、总暂停、平均暂停

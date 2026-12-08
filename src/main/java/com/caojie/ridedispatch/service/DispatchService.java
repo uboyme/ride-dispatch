@@ -20,6 +20,7 @@ import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.data.redis.domain.geo.Metrics;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDateTime;
 import java.util.Set;
@@ -38,6 +39,7 @@ public class DispatchService {
     private final OrderRejectMapper rejectMapper;
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
+    private final ApplicationEventPublisher eventPublisher;
 
     // 贪心派单：从近到远依次尝试，成功一个就停。
     // 事务保证"锁定司机"和"更新订单"同时成功或同时回滚，避免司机卡在已派单。
@@ -90,6 +92,8 @@ public class DispatchService {
                         .eq(Driver::getStatus, DriverStatus.DISPATCHED));
                 return false;
             }
+            // 事务提交后，监听者会发出 15 秒的延迟消息
+            eventPublisher.publishEvent(new OrderDispatchedEvent(orderId, driverId, System.currentTimeMillis()));
             return true;
         }
         return false;
