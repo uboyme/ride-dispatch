@@ -93,7 +93,7 @@ public class DispatchService {
                 return false;
             }
             // 事务提交后，监听者会发出 15 秒的延迟消息
-            eventPublisher.publishEvent(new OrderDispatchedEvent(orderId, driverId));
+            eventPublisher.publishEvent(new OrderDispatchedEvent(orderId, driverId, System.currentTimeMillis()));
             return true;
         }
         return false;

@@ -5,6 +5,7 @@ import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.OrderStatus;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
+import com.caojie.ridedispatch.service.AcceptTimeoutMetrics;
 import com.caojie.ridedispatch.service.DispatchService;
 import com.caojie.ridedispatch.service.OrderService;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 /**
@@ -28,7 +30,7 @@ public class DispatchJob {
     private final OrderService orderService;
     private final DispatchService dispatchService;
     private final RideDispatchProperties properties;
-
+    private final AcceptTimeoutMetrics metrics;
 
     // 接单超时的兜底：正常由延迟消息在第 15 秒处理，这里只捡消息丢失的订单
     @Scheduled(fixedDelayString = "${ride-dispatch.timeout-fallback-interval-ms:30000}")
@@ -43,6 +45,9 @@ public class DispatchJob {
         for (RideOrder order : timeouts) {
             try {
                 if (orderService.handleAcceptTimeout(order.getId(), order.getDriverId())) {
+                    long dispatchedAt = order.getDispatchedAt()
+                            .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+                    metrics.record("scan", dispatchedAt);
                     // 正常情况下不该走到这里；出现这条日志，说明有消息丢了
                     log.warn("兜底扫描处理了接单超时 orderId={}，延迟消息可能丢失", order.getId());
                 }

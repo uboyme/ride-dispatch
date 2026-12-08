@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.mq;
 
+import com.caojie.ridedispatch.service.AcceptTimeoutMetrics;
 import com.caojie.ridedispatch.service.DispatchService;
 import com.caojie.ridedispatch.service.OrderService;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
 public class AcceptTimeoutConsumer {
     private final OrderService orderService;
     private final DispatchService dispatchService;
+    private final AcceptTimeoutMetrics metrics;
 
     // 方法正常返回才确认消息；抛异常会重试（配置见 application.yml）
     @RabbitListener(queues = DispatchMqConfig.TIMEOUT_QUEUE)
@@ -21,7 +23,8 @@ public class AcceptTimeoutConsumer {
         boolean timedOut = orderService.handleAcceptTimeout(msg.orderId(), msg.driverId());
         if (!timedOut) return;
 
-        log.info("接单超时 orderId={} driverId={}，立即改派", msg.orderId(), msg.driverId());
+        long errorMs = metrics.record("mq", msg.dispatchedAtMillis());
+        log.info("接单超时 orderId={} driverId={}，误差 {} ms，立即改派", msg.orderId(), msg.driverId(), errorMs);
         dispatchService.dispatch(msg.orderId());   // 不用再等下一轮扫描
     }
 }

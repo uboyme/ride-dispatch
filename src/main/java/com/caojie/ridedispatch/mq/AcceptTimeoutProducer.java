@@ -21,7 +21,7 @@ public class AcceptTimeoutProducer {
     public void onOrderDispatched(OrderDispatchedEvent event) {
         try {
             rabbitTemplate.convertAndSend(DispatchMqConfig.EXCHANGE, DispatchMqConfig.DELAY_ROUTING_KEY,
-                    new AcceptTimeoutMessage(event.orderId(), event.driverId()),
+                    new AcceptTimeoutMessage(event.orderId(), event.driverId(), event.dispatchedAtMillis()),
                     new CorrelationData("order-" + event.orderId()));
         } catch (AmqpException e) {
             // 派单已经成功了，发消息失败不能让接口报错；漏掉的由兜底扫描处理
