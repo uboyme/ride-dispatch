@@ -609,9 +609,12 @@ public class DriverSimulator {
         Map<String, Double> paths = queryBy(
                 "sum by (path) (increase(ride_location_report_total" + range + "))", "path", at);
         double fast = paths.getOrDefault("fast", 0.0), slow = paths.getOrDefault("slow", 0.0);
-        if (fast + slow > 0) {
-            System.out.printf(Locale.ROOT, "位置上报：快路径 %.0f 次（%.1f%%）｜慢路径 %.0f 次（%.1f%%，每次都要查 MySQL）%n",
-                    fast, fast * 100 / (fast + slow), slow, slow * 100 / (fast + slow));
+        double cached = paths.getOrDefault("cached", 0.0);   // 查 Redis 里的司机状态就够了，不用查 MySQL
+        double total = fast + cached + slow;
+        if (total > 0) {
+            System.out.printf(Locale.ROOT,
+                    "位置上报：快路径 %.0f 次（%.1f%%）｜状态缓存 %.0f 次（%.1f%%）｜慢路径 %.0f 次（%.1f%%，每次都要查 MySQL，每秒 %.0f 次）%n",
+                    fast, fast * 100 / total, cached, cached * 100 / total, slow, slow * 100 / total, slow / seconds);
         } else {
             System.out.println("位置上报：没有查到 ride_location_report_total（应用里还没加计数器？）");
         }
