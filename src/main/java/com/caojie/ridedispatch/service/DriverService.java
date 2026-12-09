@@ -9,6 +9,7 @@ import com.caojie.ridedispatch.entity.Driver;
 import com.caojie.ridedispatch.enums.DriverStatus;
 import com.caojie.ridedispatch.enums.ServiceType;
 import com.caojie.ridedispatch.mapper.DriverMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.geo.Point;
@@ -32,6 +33,7 @@ public class DriverService {
     private final DriverMapper driverMapper;
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
+    private final MeterRegistry meterRegistry;
 
     // 司机的服务类型几乎不会变，第一次查 MySQL 后记在内存里，以后直接用
     private final Map<Long, ServiceType> serviceTypeCache = new ConcurrentHashMap<>();
@@ -80,10 +82,12 @@ public class DriverService {
         // 快路径：知道服务类型，并且司机在 GEO 里（= 空闲），位置更新成功就结束
         ServiceType type = serviceTypeCache.get(driverId);
         if (type != null && geoUpdateIfPresent(properties.geoKey(type), driverId, lng, lat)) {
+            meterRegistry.counter("ride.location.report", "path", "fast").increment();
             return;
         }
 
         // 慢路径：第一次上报 / 已派单、服务中、离线 / Redis 丢了数据 / 位置没变
+        meterRegistry.counter("ride.location.report", "path", "slow").increment();
         Driver driver = driverMapper.selectById(driverId);
         if (driver == null) return;
         serviceTypeCache.put(driverId, driver.getServiceType());

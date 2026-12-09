@@ -11,6 +11,7 @@ import com.caojie.ridedispatch.enums.OrderStatus;
 import com.caojie.ridedispatch.mapper.DriverMapper;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResults;
@@ -40,6 +41,7 @@ public class DispatchService {
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
     private final ApplicationEventPublisher eventPublisher;
+    private final MeterRegistry meterRegistry;
 
     // 贪心派单：从近到远依次尝试，成功一个就停。
     // 事务保证"锁定司机"和"更新订单"同时成功或同时回滚，避免司机卡在已派单。
@@ -73,7 +75,11 @@ public class DispatchService {
                     .set(Driver::getStatus, DriverStatus.DISPATCHED)
                     .eq(Driver::getId, driverId)
                     .eq(Driver::getStatus, DriverStatus.AVAILABLE));
-            if (rows == 0) continue;
+            if (rows == 0) {
+                // 这个司机刚被别的订单抢走了，换下一个候选
+                meterRegistry.counter("ride.dispatch.conflict").increment();
+                continue;
+            }
 
             redis.opsForGeo().remove(key, driverId.toString());
 
