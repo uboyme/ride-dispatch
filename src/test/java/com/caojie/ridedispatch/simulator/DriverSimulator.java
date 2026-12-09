@@ -170,10 +170,10 @@ public class DriverSimulator {
     }
 
     // 收到派给自己的单：按比例接单、拒单或不理（不理就等着超时）
-    static void decide(long driverId, long orderId) throws Exception {
+    static void decide(long driverId, double[] pos, long orderId) throws Exception {
         double r = ThreadLocalRandom.current().nextDouble();
         if (r < ACCEPT_RATE) {
-            runTrip(driverId, orderId);
+            runTrip(driverId, pos, orderId);
         } else if (r < ACCEPT_RATE + REJECT_RATE) {
             post("/orders/" + orderId + "/reject?driverId=" + driverId, null);
             rejected.incrementAndGet();
@@ -197,7 +197,7 @@ public class DriverSimulator {
                     long orderId = order.path("id").asLong();
                     if (orderId != ignoredOrderId) {
                         ignoredOrderId = orderId;   // 不管接、拒还是不理，这一单都只决定一次
-                        decide(driverId, orderId);
+                        decide(driverId, pos, orderId);
                     }
                 }
 
@@ -285,7 +285,7 @@ public class DriverSimulator {
         checkOnline(driverId, pos);
         JsonNode order = get("/drivers/" + driverId + "/current-order").path("data");
         if (order.isObject() && order.path("status").asInt() == 20) {
-            decide(driverId, order.path("id").asLong());
+            decide(driverId, pos, order.path("id").asLong());
         }
     }
 
@@ -299,7 +299,7 @@ public class DriverSimulator {
                     long latencyMs = Math.max(0, System.currentTimeMillis() - msg.path("eventAtMillis").asLong());
                     PUSH_LATENCY.record(latencyMs * 1000, 200);
                 }
-                decide(driverId, orderId);
+                decide(driverId, pos, orderId);
             }
             case "ORDER_TIMEOUT" -> {   // 超时没接，被系统设为离线了：重新上线
                 pushTimeout.incrementAndGet();
@@ -337,7 +337,7 @@ public class DriverSimulator {
     }
 
     // 跑完一趟行程：接单 → 出发 → 到达 → 上车 → 完成
-    static void runTrip(long driverId, long orderId) throws Exception {
+    static void runTrip(long driverId, double[] pos, long orderId) throws Exception {
         String q = "?driverId=" + driverId;
         JsonNode r = post("/orders/" + orderId + "/accept" + q, null);
         if (r.path("code").asInt() != 0) {   // 可能刚好超时被改派了
@@ -348,15 +348,26 @@ public class DriverSimulator {
         inTrip.incrementAndGet();
         try {
             post("/orders/" + orderId + "/depart" + q, null);
-            Thread.sleep(TRIP_MS / 4);   // 开车去接乘客
+            driveFor(driverId, pos, TRIP_MS / 4);       // 开车去接乘客
             post("/orders/" + orderId + "/arrive" + q, null);
-            Thread.sleep(TRIP_MS / 8);   // 等乘客上车
+            driveFor(driverId, pos, TRIP_MS / 8);       // 等乘客上车
             post("/orders/" + orderId + "/pickup" + q, null);
-            Thread.sleep(TRIP_MS * 5 / 8);   // 行程中
+            driveFor(driverId, pos, TRIP_MS * 5 / 8);   // 行程中
             post("/orders/" + orderId + "/complete" + q, null);
             completed.incrementAndGet();
         } finally {
             inTrip.decrementAndGet();
+        }
+    }
+
+    // 跑行程的这段时间里也照常每 3 秒上报位置：真实的司机在接人、送人时位置一直在变，乘客要看车到哪了
+    static void driveFor(long driverId, double[] pos, long millis) throws Exception {
+        long end = System.currentTimeMillis() + millis;
+        while (running) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return;
+            Thread.sleep(Math.min(REPORT_INTERVAL_MS, left));
+            if (System.currentTimeMillis() < end) reportLocation(driverId, pos);
         }
     }
 
