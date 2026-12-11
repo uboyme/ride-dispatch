@@ -40,6 +40,10 @@ import java.util.concurrent.atomic.LongAdder;
  * <pre>-Ddrivers=500 -Dseconds=180 -Dwarmup=30 -Dramp=20</pre>
  *
  * <p>两种模式（-Dmode）：push（默认）= 司机通过 WebSocket 接收新订单等通知；poll = 司机每轮轮询当前订单（v2 的做法），用来对比。
+ *
+ * <p>高峰场景：多个乘客线程并发下单、拉长行程，让大部分司机处于忙碌状态，例如
+ * <pre>-Ddrivers=2000 -Dpassengers=5 -DorderIntervalMs=200 -DtripSeconds=60</pre>
+ * 忙碌司机数 ≈ 每秒下单数 × 每单占用司机的时间。
  */
 public class DriverSimulator {
 
@@ -50,7 +54,9 @@ public class DriverSimulator {
     static final int RUN_SECONDS = Integer.getInteger("seconds", 120);           // 总运行时长（含预热）
     static final int WARMUP_SECONDS = Integer.getInteger("warmup", 30);          // 预热时长：这段时间的耗时不计入统计
     static final int RAMP_SECONDS = Integer.getInteger("ramp", 10);              // 司机在多少秒内陆续上线
-    static final long ORDER_INTERVAL_MS = Long.getLong("orderIntervalMs", 2000); // 乘客多久下一单
+    static final long ORDER_INTERVAL_MS = Long.getLong("orderIntervalMs", 2000); // 每个乘客线程多久下一单
+    static final int PASSENGERS = Integer.getInteger("passengers", 1);           // 乘客线程数，下单速度 ≈ passengers × 1000 / orderIntervalMs 单/秒
+    static final long TRIP_MS = Long.getLong("tripSeconds", 8) * 1000;           // 一趟行程（接单到完成）多久：接驾 25%、等上车 12.5%、行程 62.5%
     static final long REPORT_INTERVAL_MS = Long.getLong("reportIntervalMs", 3000); // 司机多久上报一次位置
     static final boolean PUSH_MODE = !"poll".equals(System.getProperty("mode", "push")); // push：WebSocket 推送；poll：轮询
     static final double CENTER_LNG = 116.400, CENTER_LAT = 39.910;
@@ -77,6 +83,10 @@ public class DriverSimulator {
     static final AtomicInteger ignored = new AtomicInteger();
     static final AtomicInteger completed = new AtomicInteger();
     static final AtomicInteger reOnline = new AtomicInteger();
+    // 正在跑行程的司机数（接单成功 → 完成），用来看忙碌比例；统计窗口内每 10 秒采样一次
+    static final AtomicInteger inTrip = new AtomicInteger();
+    static final AtomicLong busySampleSum = new AtomicLong();
+    static final AtomicInteger busySamples = new AtomicInteger();
     // 推送模式：收到的各类推送、WebSocket 连接次数（超过司机数的部分就是重连）
     static final AtomicInteger pushNewOrder = new AtomicInteger();
     static final AtomicInteger pushTimeout = new AtomicInteger();
@@ -100,13 +110,19 @@ public class DriverSimulator {
         System.out.printf("目标 %s｜司机 %d｜运行 %d 秒（前 %d 秒预热，司机在 %d 秒内陆续上线）｜模式 %s%n",
                 BASE_URL, DRIVER_COUNT, RUN_SECONDS, WARMUP_SECONDS, RAMP_SECONDS,
                 PUSH_MODE ? "push（WebSocket 推送）" : "poll（轮询）");
+        double ordersPerSecond = PASSENGERS * 1000.0 / ORDER_INTERVAL_MS;
+        System.out.printf(Locale.ROOT, "下单约 %.1f 单/秒（%d 个乘客线程，各每 %d ms 一单）｜一趟行程 %d 秒｜预计忙碌司机约 %.0f 个%n",
+                ordersPerSecond, PASSENGERS, ORDER_INTERVAL_MS, TRIP_MS / 1000,
+                Math.min(DRIVER_COUNT, ordersPerSecond * TRIP_MS / 1000));
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 1; i <= DRIVER_COUNT; i++) {
                 int no = i;
                 executor.submit(() -> runDriver(no));
             }
-            executor.submit(DriverSimulator::runPassengers);
+            for (int i = 0; i < PASSENGERS; i++) {
+                executor.submit(DriverSimulator::runPassengers);
+            }
             executor.submit(DriverSimulator::printStatsLoop);
 
             Thread.sleep(WARMUP_SECONDS * 1000L);
@@ -154,10 +170,10 @@ public class DriverSimulator {
     }
 
     // 收到派给自己的单：按比例接单、拒单或不理（不理就等着超时）
-    static void decide(long driverId, long orderId) throws Exception {
+    static void decide(long driverId, double[] pos, long orderId) throws Exception {
         double r = ThreadLocalRandom.current().nextDouble();
         if (r < ACCEPT_RATE) {
-            runTrip(driverId, orderId);
+            runTrip(driverId, pos, orderId);
         } else if (r < ACCEPT_RATE + REJECT_RATE) {
             post("/orders/" + orderId + "/reject?driverId=" + driverId, null);
             rejected.incrementAndGet();
@@ -181,7 +197,7 @@ public class DriverSimulator {
                     long orderId = order.path("id").asLong();
                     if (orderId != ignoredOrderId) {
                         ignoredOrderId = orderId;   // 不管接、拒还是不理，这一单都只决定一次
-                        decide(driverId, orderId);
+                        decide(driverId, pos, orderId);
                     }
                 }
 
@@ -269,7 +285,7 @@ public class DriverSimulator {
         checkOnline(driverId, pos);
         JsonNode order = get("/drivers/" + driverId + "/current-order").path("data");
         if (order.isObject() && order.path("status").asInt() == 20) {
-            decide(driverId, order.path("id").asLong());
+            decide(driverId, pos, order.path("id").asLong());
         }
     }
 
@@ -283,7 +299,7 @@ public class DriverSimulator {
                     long latencyMs = Math.max(0, System.currentTimeMillis() - msg.path("eventAtMillis").asLong());
                     PUSH_LATENCY.record(latencyMs * 1000, 200);
                 }
-                decide(driverId, orderId);
+                decide(driverId, pos, orderId);
             }
             case "ORDER_TIMEOUT" -> {   // 超时没接，被系统设为离线了：重新上线
                 pushTimeout.incrementAndGet();
@@ -321,7 +337,7 @@ public class DriverSimulator {
     }
 
     // 跑完一趟行程：接单 → 出发 → 到达 → 上车 → 完成
-    static void runTrip(long driverId, long orderId) throws Exception {
+    static void runTrip(long driverId, double[] pos, long orderId) throws Exception {
         String q = "?driverId=" + driverId;
         JsonNode r = post("/orders/" + orderId + "/accept" + q, null);
         if (r.path("code").asInt() != 0) {   // 可能刚好超时被改派了
@@ -329,14 +345,30 @@ public class DriverSimulator {
             return;
         }
         accepted.incrementAndGet();
-        post("/orders/" + orderId + "/depart" + q, null);
-        Thread.sleep(2000);   // 开车去接乘客
-        post("/orders/" + orderId + "/arrive" + q, null);
-        Thread.sleep(1000);   // 等乘客上车
-        post("/orders/" + orderId + "/pickup" + q, null);
-        Thread.sleep(5000);   // 行程中
-        post("/orders/" + orderId + "/complete" + q, null);
-        completed.incrementAndGet();
+        inTrip.incrementAndGet();
+        try {
+            post("/orders/" + orderId + "/depart" + q, null);
+            driveFor(driverId, pos, TRIP_MS / 4);       // 开车去接乘客
+            post("/orders/" + orderId + "/arrive" + q, null);
+            driveFor(driverId, pos, TRIP_MS / 8);       // 等乘客上车
+            post("/orders/" + orderId + "/pickup" + q, null);
+            driveFor(driverId, pos, TRIP_MS * 5 / 8);   // 行程中
+            post("/orders/" + orderId + "/complete" + q, null);
+            completed.incrementAndGet();
+        } finally {
+            inTrip.decrementAndGet();
+        }
+    }
+
+    // 跑行程的这段时间里也照常每 3 秒上报位置：真实的司机在接人、送人时位置一直在变，乘客要看车到哪了
+    static void driveFor(long driverId, double[] pos, long millis) throws Exception {
+        long end = System.currentTimeMillis() + millis;
+        while (running) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return;
+            Thread.sleep(Math.min(REPORT_INTERVAL_MS, left));
+            if (System.currentTimeMillis() < end) reportLocation(driverId, pos);
+        }
     }
 
     static long createDriver(int no) throws Exception {
@@ -349,8 +381,14 @@ public class DriverSimulator {
         return r.path("data").path("id").asLong();
     }
 
-    // 乘客：每隔一段时间在中心点附近随机下一单
+    // 乘客：每隔一段时间在中心点附近随机下一单（可以开多个线程，见 -Dpassengers）
     static void runPassengers() {
+        try {
+            // 多个乘客线程错开起步，避免每次都在同一瞬间一起下单
+            Thread.sleep(ThreadLocalRandom.current().nextLong(ORDER_INTERVAL_MS + 1));
+        } catch (InterruptedException e) {
+            return;
+        }
         while (running) {
             try {
                 String body = String.format(Locale.ROOT,
@@ -387,14 +425,18 @@ public class DriverSimulator {
             } catch (InterruptedException e) {
                 return;
             }
+            if (measuring) {
+                busySampleSum.addAndGet(inTrip.get());
+                busySamples.incrementAndGet();
+            }
             printStats();
         }
     }
 
     static void printStats() {
-        System.out.printf("下单 %d｜接单 %d｜接单失败 %d｜拒单 %d｜不理 %d｜完成 %d｜重新上线 %d｜出错 %d%n",
+        System.out.printf("下单 %d｜接单 %d｜接单失败 %d｜拒单 %d｜不理 %d｜完成 %d｜重新上线 %d｜出错 %d｜行程中 %d%n",
                 ordersCreated.get(), accepted.get(), acceptFailed.get(), rejected.get(),
-                ignored.get(), completed.get(), reOnline.get(), errors.get());
+                ignored.get(), completed.get(), reOnline.get(), errors.get(), inTrip.get());
     }
 
     // 预热之后的接口耗时报告，按请求数从多到少排序
@@ -457,6 +499,7 @@ public class DriverSimulator {
             printGcReport(seconds, at);
             printTimeoutReport(at);
             printHeapReport(seconds, at);
+            printPeakReport(seconds, at);
         } catch (Exception e) {
             System.out.println("没有取到服务端耗时（Prometheus 没启动？用 --profile monitoring 启动）：" + e);
         }
@@ -553,6 +596,33 @@ public class DriverSimulator {
             System.out.printf(Locale.ROOT, "Tomcat 连接数（%s）：最高 %.0f｜上限 %.0f%n",
                     e.getKey(), e.getValue(), connsMax.getOrDefault(e.getKey(), Double.NaN));
         }
+    }
+
+    // 高峰相关：忙碌司机比例、位置上报走快 / 慢路径的比例、派单冲突次数
+    static void printPeakReport(long seconds, long at) throws Exception {
+        String range = "[" + seconds + "s]";
+        System.out.println("===== 忙碌程度（同一窗口）=====");
+        int samples = busySamples.get();
+        double avgBusy = samples == 0 ? 0 : (double) busySampleSum.get() / samples;
+        System.out.printf(Locale.ROOT, "行程中的司机：平均 %.0f 个，占 %.0f%%（每 10 秒采样一次，共 %d 次）%n",
+                avgBusy, avgBusy * 100 / DRIVER_COUNT, samples);
+        Map<String, Double> paths = queryBy(
+                "sum by (path) (increase(ride_location_report_total" + range + "))", "path", at);
+        double fast = paths.getOrDefault("fast", 0.0), slow = paths.getOrDefault("slow", 0.0);
+        double cached = paths.getOrDefault("cached", 0.0);   // 查 Redis 里的司机状态就够了，不用查 MySQL
+        double total = fast + cached + slow;
+        if (total > 0) {
+            System.out.printf(Locale.ROOT,
+                    "位置上报：快路径 %.0f 次（%.1f%%）｜状态缓存 %.0f 次（%.1f%%）｜慢路径 %.0f 次（%.1f%%，每次都要查 MySQL，每秒 %.0f 次）%n",
+                    fast, fast * 100 / total, cached, cached * 100 / total, slow, slow * 100 / total, slow / seconds);
+        } else {
+            System.out.println("位置上报：没有查到 ride_location_report_total（应用里还没加计数器？）");
+        }
+        Map<String, Double> conflict = queryBy(
+                "sum by (job) (increase(ride_dispatch_conflict_total" + range + "))", "job", at);
+        double conflicts = conflict.values().stream().mapToDouble(Double::doubleValue).sum();
+        System.out.printf(Locale.ROOT, "派单冲突（选中的司机已不空闲：被别的订单抢走，或残留在 GEO 里）：%.0f 次，每秒 %.1f 次%n",
+                conflicts, conflicts / seconds);
     }
 
     // 同一窗口里的垃圾回收：每种回收器的次数、总暂停、平均暂停

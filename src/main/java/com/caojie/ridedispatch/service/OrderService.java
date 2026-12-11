@@ -74,6 +74,8 @@ public class OrderService {
                 .eq(RideOrder::getDriverId, driverId));
         if (rows == 0) throw new BizException(ErrorCode.ORDER_STATUS_CONFLICT, "当前订单不能接单");
 
+        eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
+
         driverMapper.update(null, new LambdaUpdateWrapper<Driver>()
                 .set(Driver::getStatus, DriverStatus.IN_SERVICE)
                 .eq(Driver::getId, driverId)
@@ -102,6 +104,7 @@ public class OrderService {
                 .eq(Driver::getId, driverId)
                 .eq(Driver::getStatus, DriverStatus.DISPATCHED));
 
+        eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
         // 加入当前拒单事务一起提交
         dispatchService.dispatch(orderId);
     }
@@ -146,6 +149,7 @@ public class OrderService {
                 .set(Driver::getStatus, DriverStatus.AVAILABLE)
                 .eq(Driver::getId, driverId)
                 .eq(Driver::getStatus, DriverStatus.IN_SERVICE));
+        eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
     }
 
 
@@ -179,6 +183,7 @@ public class OrderService {
                     .set(Driver::getStatus, DriverStatus.AVAILABLE)
                     .eq(Driver::getId, order.getDriverId())
                     .in(Driver::getStatus, DriverStatus.DISPATCHED, DriverStatus.IN_SERVICE));
+            eventPublisher.publishEvent(new DriverStatusChangedEvent(order.getDriverId()));
             eventPublisher.publishEvent(new OrderRevokedEvent(orderId, order.getDriverId(), "ORDER_CANCELLED"));
         }
         return orderMapper.selectById(orderId);
@@ -207,6 +212,7 @@ public class OrderService {
                 .set(Driver::getStatus, DriverStatus.OFFLINE)
                 .eq(Driver::getId, driverId)
                 .eq(Driver::getStatus, DriverStatus.DISPATCHED));
+        eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
         eventPublisher.publishEvent(new OrderRevokedEvent(orderId, driverId, "ORDER_TIMEOUT"));
         return true;
     }

@@ -11,6 +11,7 @@ import com.caojie.ridedispatch.enums.OrderStatus;
 import com.caojie.ridedispatch.mapper.DriverMapper;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.geo.Distance;
 import org.springframework.data.geo.GeoResults;
@@ -40,6 +41,7 @@ public class DispatchService {
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
     private final ApplicationEventPublisher eventPublisher;
+    private final MeterRegistry meterRegistry;
 
     // 贪心派单：从近到远依次尝试，成功一个就停。
     // 事务保证"锁定司机"和"更新订单"同时成功或同时回滚，避免司机卡在已派单。
@@ -73,8 +75,14 @@ public class DispatchService {
                     .set(Driver::getStatus, DriverStatus.DISPATCHED)
                     .eq(Driver::getId, driverId)
                     .eq(Driver::getStatus, DriverStatus.AVAILABLE));
-            if (rows == 0) continue;
-
+            if (rows == 0) {
+                // 司机已经不空闲：刚被别的订单抢走，或者是残留在 GEO 里的忙碌 / 离线司机，换下一个候选
+                meterRegistry.counter("ride.dispatch.conflict").increment();
+                // 影响 0 行说明他此刻不空闲，不该在 GEO 里；就算他刚好变回空闲，下次上报也会补回
+                redis.opsForGeo().remove(key, driverId.toString());
+                continue;
+            }
+            eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
             redis.opsForGeo().remove(key, driverId.toString());
 
             // 订单：待派单 → 已派单，记录派单时间（超时判断用）
