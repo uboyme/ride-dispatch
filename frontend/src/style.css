@@ -1,0 +1,41 @@
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; }
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  background: #f5f7fa;
+  color: var(--el-text-color-primary);
+}
+
+/* 状态颜色：白底地图上要足够醒目，所以比常见的"亮色"深一档 */
+:root {
+  --available: #16a34a;   /* 空闲 */
+  --dispatched: #d97706;  /* 已派单，等司机接单 */
+  --in-service: #2563eb;  /* 服务中 */
+  --pending: #dc2626;     /* 等待派单的乘客 */
+  --pickup: #ea580c;      /* 司机正在去接的乘客 */
+}
+
+/* 浮在地图上的卡片：白色半透明 + 阴影，让底图透出来一点 */
+.glass.el-card {
+  --el-card-bg-color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.glass .el-card__header { padding: 10px 16px; font-size: 14px; font-weight: 600; }
+.glass .el-card__body { padding: 14px 16px; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; display: inline-block; flex: none; }
+
+/* 高德信息窗体（点击司机 / 乘客时弹出） */
+.info { font-size: 13px; line-height: 1.7; min-width: 170px; }
+.info .info-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.info .info-row { color: #606266; }
+
+/* 地图上选中的司机 / 乘客：外面一圈高亮（高德 Marker 的内容，所以写在全局样式里） */
+.halo {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid #111827; background: rgba(17, 24, 39, 0.08);
+  animation: halo 1.6s ease-in-out infinite;
+}
+@keyframes halo { 50% { transform: scale(1.15); } }
