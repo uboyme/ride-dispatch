@@ -25,11 +25,15 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 @RequiredArgsConstructor
 public class DriverService {
-    // GEOADD key XX CH lng lat member：只更新已经在 GEO 里的司机
-    // XX：不存在就什么都不做；CH：返回位置真的变了的成员数（1 = 更新了，0 = 不在 GEO 里或位置没变）
-    // 用 Lua 脚本发送，是为了让 Spring 按整数解析返回值（直接 connection.execute 会按字节数组解析而报错）
-    private static final RedisScript<Long> GEO_UPDATE_IF_PRESENT = RedisScript.of(
-            "return redis.call('GEOADD', KEYS[1], 'XX', 'CH', ARGV[1], ARGV[2], ARGV[3])", Long.class);
+    // 记位置 + 只在司机已经在 GEO 里时更新 GEO，一次往返完成
+    // KEYS[1] = GEO key，KEYS[2] = 位置 Hash；ARGV = lng, lat, driverId
+    // GEOADD XX：不存在就什么都不做；CH：返回位置真的变了的成员数（1 = 更新了，0 = 不在 GEO 里或位置没变）
+    private static final RedisScript<Long> REPORT_AND_GEO_UPDATE_IF_PRESENT = RedisScript.of(
+            "redis.call('HSET', KEYS[2], ARGV[3], ARGV[1] .. ',' .. ARGV[2]) " +
+                    "return redis.call('GEOADD', KEYS[1], 'XX', 'CH', ARGV[1], ARGV[2], ARGV[3])", Long.class);
+
+    // 所有司机的最新位置（地图用）：field = 司机 ID，value = "lng,lat"
+    public static final String POSITION_KEY = "driver:pos";
 
     private final DriverMapper driverMapper;
     private final StringRedisTemplate redis;
@@ -79,16 +83,20 @@ public class DriverService {
 
         redis.opsForGeo().add(properties.geoKey(driver.getServiceType()),
                 new Point(lng, lat), driverId.toString());
+        savePosition(driverId, lng, lat);
         serviceTypeCache.put(driverId, driver.getServiceType());   // 上线时顺便记住，之后的上报直接走快路径
     }
     // 上报位置：快路径只发一条 Redis 命令；判断不了时走慢路径，按 v1 原逻辑查 MySQL
     public void reportLocation(Long driverId, double lng, double lat) {
         // 快路径：知道服务类型，并且司机在 GEO 里（= 空闲），位置更新成功就结束
         ServiceType type = serviceTypeCache.get(driverId);
-        if (type != null && geoUpdateIfPresent(properties.geoKey(type), driverId, lng, lat)) {
+        if (type == null) {
+            savePosition(driverId, lng, lat);   // 不知道服务类型就跑不了脚本（不知道写哪个 GEO），单独记位置
+        } else if (reportAndGeoUpdateIfPresent(properties.geoKey(type), driverId, lng, lat)) {
             meterRegistry.counter("ride.location.report", "path", "fast").increment();
             return;
         }
+// 后面的缓存路径、慢路径不变
 
         // 缓存路径：Redis 里记着状态，就不用查 MySQL（忙碌司机行程中的上报基本都走这里）
         if (type != null) {
@@ -126,13 +134,18 @@ public class DriverService {
         if (rows == 0) throw new BizException(ErrorCode.DRIVER_STATUS_CONFLICT, "当前状态不能下线");
         eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
         redis.opsForGeo().remove(properties.geoKey(driver.getServiceType()), driverId.toString());
+        redis.opsForHash().delete(POSITION_KEY, driverId.toString());
     }
 
-    // 只在司机已经在 GEO 里（= 空闲）时更新位置；返回 true 表示更新成功
-    private boolean geoUpdateIfPresent(String key, Long driverId, double lng, double lat) {
-        Long changed = redis.execute(GEO_UPDATE_IF_PRESENT, List.of(key),
+    // 记位置，并且只在司机已经在 GEO 里（= 空闲）时更新 GEO；返回 true 表示 GEO 更新成功
+    private boolean reportAndGeoUpdateIfPresent(String geoKey, Long driverId, double lng, double lat) {
+        Long changed = redis.execute(REPORT_AND_GEO_UPDATE_IF_PRESENT, List.of(geoKey, POSITION_KEY),
                 Double.toString(lng), Double.toString(lat), driverId.toString());
         return changed != null && changed > 0;
+    }
+
+    private void savePosition(Long driverId, double lng, double lat) {
+        redis.opsForHash().put(POSITION_KEY, driverId.toString(), lng + "," + lat);
     }
 
 }
