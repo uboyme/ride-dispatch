@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { Van, MapLocation, Location, User, Link, Search, Odometer } from '@element-plus/icons-vue'
+import { Van, MapLocation, Location, User, Link, Search, Odometer, Timer, Position, Top, Bottom } from '@element-plus/icons-vue'
 import { fetchSnapshot, DriverStatus } from './api.js'
 import { DRIVER_STATUS_TEXT, ORDER_STATUS_TEXT, driverColor, orderColor, isPending, coord } from './colors.js'
 import MapView from './components/MapView.vue'
@@ -31,7 +31,7 @@ async function poll() {
     error.value = ''
     const { online, dispatched, inService } = s.stats
     const busy = online ? Math.round(((dispatched + inService) / online) * 100) : 0
-    trend.value = [...trend.value, { t: s.generatedAt, v: busy }].slice(-HISTORY)
+    trend.value = [...trend.value, { t: s.generatedAt, v: busy, stats: s.stats }].slice(-HISTORY)
   } catch (e) {
     error.value = e.message
   } finally {
@@ -47,6 +47,31 @@ onMounted(() => {
 onBeforeUnmount(() => { clearInterval(timer); clearInterval(ticker) })
 
 const stats = computed(() => snapshot.value?.stats)
+
+// ---------- 顶部指标卡：当前值 + 和 1 分钟前比的变化 ----------
+const busyOf = (st) => (st.online ? Math.round(((st.dispatched + st.inService) / st.online) * 100) : 0)
+const minuteAgo = computed(() => {
+  const h = trend.value
+  if (h.length < 2) return null
+  const target = h[h.length - 1].t - 60_000
+  return (h.find((p) => p.t >= target) ?? h[0]).stats
+})
+const kpis = computed(() => {
+  const st = stats.value
+  if (!st) return []
+  const old = minuteAgo.value
+  const delta = (now, then) => (old ? now - then : null)
+  return [
+    { label: '在线司机', value: st.online, unit: '人', icon: Van, color: '#2563eb',
+      sub: `空闲 ${st.available} · 忙碌 ${st.dispatched + st.inService}`, delta: delta(st.online, old?.online) },
+    { label: '忙碌比例', value: busyOf(st), unit: '%', icon: Odometer, color: '#7c3aed',
+      sub: '已派单 + 服务中', delta: delta(busyOf(st), old && busyOf(old)), deltaUnit: '%', neutral: true },
+    { label: '等待派单', value: st.pendingOrders, unit: '单', icon: Timer, color: '#dc2626',
+      sub: '还没找到司机的订单', delta: delta(st.pendingOrders, old?.pendingOrders), lowerIsBetter: true },
+    { label: '司机在路上', value: st.pickupOrders, unit: '单', icon: Position, color: '#ea580c',
+      sub: '已派单、还没接到乘客', delta: delta(st.pickupOrders, old?.pickupOrders), neutral: true },
+  ]
+})
 const busyPct = computed(() => (trend.value.length ? trend.value[trend.value.length - 1].v : 0))
 
 // 连接状态：数据超过 5 秒没更新就算延迟
@@ -200,8 +225,7 @@ const tint = (color) => color + '1a'   // 颜色加 10% 透明度，做图标的
           <div class="title-icon"><el-icon :size="20"><MapLocation /></el-icon></div>
           <div>
             <h1>实时地图</h1>
-            <p v-if="stats">在线 {{ stats.online }} 人 · 忙碌 {{ busyPct }}% · 等待派单 {{ stats.pendingOrders }} 单</p>
-            <p v-else>正在获取数据…</p>
+            <p>模拟器驱动 · 每 2 秒刷新 · 点击列表或地图查看详情</p>
           </div>
         </div>
         <div class="header-right">
@@ -211,6 +235,26 @@ const tint = (color) => color + '1a'   // 颜色加 10% 透明度，做图标的
           <el-segmented v-if="mode === 'amap'" v-model="mapStyle" :options="styleOptions" />
         </div>
       </header>
+
+      <!-- 指标卡 -->
+      <div class="kpis">
+        <template v-if="kpis.length">
+          <div v-for="k in kpis" :key="k.label" class="kpi">
+            <div class="kpi-icon" :style="{ background: k.color + '14', color: k.color }"><el-icon :size="20"><component :is="k.icon" /></el-icon></div>
+            <div class="kpi-body">
+              <div class="kpi-label">{{ k.label }}</div>
+              <div class="kpi-value">{{ k.value.toLocaleString() }}<small>{{ k.unit }}</small></div>
+              <div class="kpi-sub">{{ k.sub }}</div>
+            </div>
+            <div v-if="k.delta" class="kpi-delta"
+                 :class="k.neutral ? 'neutral' : (k.delta > 0) !== !!k.lowerIsBetter ? 'up' : 'down'">
+              <el-icon><Top v-if="k.delta > 0" /><Bottom v-else /></el-icon>{{ Math.abs(k.delta) }}{{ k.deltaUnit ?? '' }}
+              <span>较 1 分钟前</span>
+            </div>
+          </div>
+        </template>
+        <el-skeleton v-else :rows="1" animated />
+      </div>
 
       <div class="toolbar">
         <div class="tabs">
@@ -362,7 +406,19 @@ const tint = (color) => color + '1a'   // 颜色加 10% 透明度，做图标的
 .live-dot.success { animation: blink 1.6s ease-in-out infinite; }
 @keyframes blink { 50% { opacity: 0.3; } }
 
-.toolbar { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 18px; border-bottom: 1px solid var(--el-border-color-lighter); }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 18px; }
+.kpi { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--el-border-color-lighter); border-radius: 12px; background: #fff; }
+.kpi-icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; flex: none; }
+.kpi-label { font-size: 13px; color: var(--el-text-color-secondary); }
+.kpi-value { font-size: 24px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.kpi-value small { font-size: 13px; font-weight: 400; color: var(--el-text-color-secondary); margin-left: 3px; }
+.kpi-sub { font-size: 12px; color: var(--el-text-color-placeholder); }
+.kpi-delta { position: absolute; top: 14px; right: 14px; display: flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.kpi-delta span { color: var(--el-text-color-placeholder); font-weight: 400; margin-left: 4px; }
+.kpi-delta.up { color: var(--el-color-success); }
+.kpi-delta.down { color: var(--el-color-danger); }
+.kpi-delta.neutral { color: var(--el-text-color-regular); }
+.toolbar { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 16px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .tabs { display: flex; gap: 24px; }
 .tabs button { border: 0; background: none; padding: 8px 2px 12px; font-size: 15px; color: var(--el-text-color-secondary); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tabs button.on { color: var(--el-text-color-primary); font-weight: 500; border-bottom-color: var(--el-color-primary); }
@@ -390,7 +446,7 @@ const tint = (color) => color + '1a'   // 颜色加 10% 透明度，做图标的
 
 /* ---------- 地图 ---------- */
 .map-card { flex: 1; min-width: 0; position: relative; border-radius: 14px; overflow: hidden; border: 1px solid var(--el-border-color-lighter); background: #f1f5f9; }
-.notice { position: absolute; top: 12px; left: 12px; width: auto; max-width: 70%; z-index: 5; }
+.notice { position: absolute; bottom: 12px; left: 12px; width: auto; max-width: 70%; z-index: 5; }
 .legend { position: absolute; right: 12px; bottom: 12px; z-index: 5; background: rgba(255, 255, 255, 0.96); border-radius: 10px; padding: 6px 12px; box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12); display: flex; flex-direction: column; min-width: 168px; }
 .legend .el-checkbox { margin-right: 0; height: 26px; }
 .legend :deep(.el-checkbox__label) { display: flex; align-items: center; gap: 6px; width: 130px; color: var(--el-text-color-primary); }

@@ -1,6 +1,7 @@
 import AMapLoader from '@amap/amap-jsapi-loader'
 import { COLORS, driverInfoHtml, isPending, orderInfoHtml, showDriver } from '../colors.js'
 import { DriverStatus } from '../api.js'
+import { candidatesOf, spotlightOrder, spotText } from '../geo.js'
 
 // 高德地图渲染：2000 个司机点用"海量点"图层（MassMarks）一次画完，
 // 不能每个司机建一个 Marker，那样会创建 2000 个 DOM 元素，地图会很卡。
@@ -42,13 +43,88 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
   })
   drivers.setMap(map)
 
-  // 乘客上车点：0 等待派单（实心红）、1 司机正在去接（橙色圆环）
+  // 司机正在去接的乘客：橙色圆环（数量多，用海量点）
   const passengers = new AMap.MassMarks([], {
     zIndex: 130,
     cursor: 'pointer',
-    style: [style(COLORS.pending, 6), style(COLORS.pickup, 6, true)],
+    style: [style(COLORS.pickup, 6, true)],
   })
   passengers.setMap(map)
+
+  // 等待派单的乘客：带"水波纹"动画的标记。同一时刻只有几单，用普通 Marker 就行，按订单号复用
+  const pendingMarkers = new Map()
+  function syncPendingMarkers(orders) {
+    const alive = new Set()
+    for (const o of orders) {
+      alive.add(o.id)
+      let m = pendingMarkers.get(o.id)
+      if (!m) {
+        m = new AMap.Marker({
+          content: '<div class="ripple"><i></i></div>',
+          offset: new AMap.Pixel(-9, -9),
+          zIndex: 135,
+          cursor: 'pointer',
+          extData: o.id,
+        })
+        m.on('click', () => { selected = { type: 'order', id: o.id }; showSelected(false); onSelect?.(selected); drawSpotlight() })
+        pendingMarkers.set(o.id, m)
+        map.add(m)
+      }
+      m.setPosition([o.lng, o.lat])
+    }
+    for (const [id, m] of pendingMarkers) {
+      if (!alive.has(id)) { map.remove(m); pendingMarkers.delete(id) }
+    }
+  }
+
+  // 派单聚光：给一单等待派单的订单画出派单半径圈，连线指向圈内最近的 10 位空闲司机，
+  // 也就是后端贪心派单会按顺序去尝试的候选人
+  const radius = new AMap.Circle({
+    radius: 400,
+    strokeColor: COLORS.pending,
+    strokeOpacity: 0.45,
+    strokeWeight: 1.5,
+    strokeStyle: 'dashed',
+    strokeDasharray: [8, 6],
+    fillColor: COLORS.pending,
+    fillOpacity: 0.05,
+    bubble: true,
+    zIndex: 100,
+  })
+  const spotlightLabel = new AMap.Marker({ anchor: 'bottom-center', zIndex: 150, bubble: true })
+  let spotlightLines = new AMap.OverlayGroup()
+  let spotlightOn = false
+
+  function drawSpotlight() {
+    const o = spotlightOrder(latest, selected)
+    map.remove(spotlightLines)
+    spotlightLines = new AMap.OverlayGroup()
+    if (!o || !currentLayers?.orders) {
+      if (spotlightOn) { map.remove([radius, spotlightLabel]); spotlightOn = false }
+      return
+    }
+    const { top, rangeKm } = candidatesOf(o, latest)
+    top.forEach((c, i) => {
+      spotlightLines.addOverlay(new AMap.Polyline({
+        path: [[o.lng, o.lat], [c.driver.lng, c.driver.lat]],
+        strokeColor: i === 0 ? COLORS.available : COLORS.pending,
+        strokeOpacity: i === 0 ? 0.95 : 0.35,
+        strokeWeight: i === 0 ? 3 : 1.2,
+        strokeStyle: i === 0 ? 'solid' : 'dashed',
+        showDir: i === 0,
+        zIndex: 105,
+        bubble: true,
+      }))
+    })
+    radius.setCenter([o.lng, o.lat])
+    radius.setRadius(rangeKm * 1000)
+    // 标签放在圈的正上方（纬度 1 度约 111 公里）
+    spotlightLabel.setPosition([o.lng, o.lat + rangeKm / 111])
+    spotlightLabel.setContent(`<div class="spot-label">${spotText(o, top)}</div>`)
+    if (!spotlightOn) { map.add([radius, spotlightLabel]); spotlightOn = true }
+    map.add(spotlightLines)
+  }
+  let currentLayers = null
 
   // 选中的司机 / 乘客：外面套一个高亮圆圈，并弹出信息窗体
   const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -12), closeWhenClickMap: true })
@@ -77,13 +153,14 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
       ? driverInfoHtml(item, latest.orders.find((o) => o.driverId === item.id))
       : orderInfoHtml(item))
     info.open(map, pos)
-    if (move) map.setZoomAndCenter(Math.max(map.getZoom(), 16), pos)
+    // 订单放大到 17 级，派单圈和候选司机的连线看得清楚
+    if (move) map.setZoomAndCenter(Math.max(map.getZoom(), selected.type === 'order' ? 17 : 16), pos)
   }
-  info.on('close', () => { if (selected) { selected = null; map.remove(halo); onSelect?.(null) } })
+  info.on('close', () => { if (selected) { selected = null; map.remove(halo); onSelect?.(null); drawSpotlight() } })
 
   // 点击地图上的点：通知外面（列表跟着选中、滚动过去）
-  drivers.on('click', (e) => { selected = { type: 'driver', id: e.data.id }; showSelected(false); onSelect?.(selected) })
-  passengers.on('click', (e) => { selected = { type: 'order', id: e.data.id }; showSelected(false); onSelect?.(selected) })
+  drivers.on('click', (e) => { selected = { type: 'driver', id: e.data.id }; showSelected(false); onSelect?.(selected); drawSpotlight() })
+  passengers.on('click', (e) => { selected = { type: 'order', id: e.data.id }; showSelected(false); onSelect?.(selected); drawSpotlight() })
 
   // 司机 → 乘客 的连线，每次刷新整组替换
   let lines = new AMap.OverlayGroup()
@@ -103,9 +180,12 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
       }
       drivers.setData(driverData)
 
-      passengers.setData(layers.orders ? snapshot.orders.map((o) => ({
-        lnglat: [o.lng, o.lat], style: isPending(o) ? 0 : 1, id: o.id, status: o.status, driverId: o.driverId,
+      currentLayers = layers
+      passengers.setData(layers.orders ? snapshot.orders.filter((o) => !isPending(o)).map((o) => ({
+        lnglat: [o.lng, o.lat], style: 0, id: o.id, status: o.status, driverId: o.driverId,
       })) : [])
+      syncPendingMarkers(layers.orders ? snapshot.orders.filter(isPending) : [])
+      drawSpotlight()
 
       const next = new AMap.OverlayGroup()
       for (const o of layers.lines ? snapshot.orders : []) {
@@ -133,6 +213,7 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
       selected = sel
       if (sel) showSelected(true)
       else { map.remove(halo); info.close() }
+      drawSpotlight()
     },
     // 底图风格：标准 / 浅色 / 深色
     setMapStyle(style) {
