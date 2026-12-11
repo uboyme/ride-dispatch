@@ -1,4 +1,4 @@
-import { COLORS, driverColor, isPending } from '../colors.js'
+import { COLORS, driverColor, isPending, showDriver } from '../colors.js'
 
 // 备用渲染：没配置高德 Key，或者高德加载失败时，用 Canvas 在深色背景上画点。
 // 没有底图，但司机、乘客、连线和高德版一样，方便本地调试。
@@ -13,29 +13,31 @@ export function createCanvasRenderer(el, { center }) {
   el.appendChild(canvas)
   const ctx = canvas.getContext('2d')
   let last = null
+  let lastLayers = null
 
   const resize = () => {
     const dpr = window.devicePixelRatio || 1
     canvas.width = el.clientWidth * dpr
     canvas.height = el.clientHeight * dpr
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    if (last) draw(last)
+    if (last) draw(last, lastLayers)
   }
   const observer = new ResizeObserver(resize)
   observer.observe(el)
 
   // 经纬度 → 画布坐标。纬度 1 度的距离比经度大（北京约 1.3 倍），纵向要乘上去，图形才不会被压扁；
-  // 缩放取能同时放下横向和纵向的那个。左边有信息面板，画面足够宽时把中心往右挪一点
+  // 缩放取能同时放下横向和纵向的那个。避开左侧卡片和顶部标题栏
   const LAT_RATIO = 1.3
   function project(lng, lat) {
     const w = el.clientWidth, h = el.clientHeight
-    const cx = w > 900 ? (w + 284) / 2 : w / 2
-    const usableW = w > 900 ? w - 284 : w
-    const pxPerDeg = Math.min((usableW * 0.46) / SPAN, (h * 0.46) / (SPAN * LAT_RATIO))
-    return [cx + (lng - center[0]) * pxPerDeg, h / 2 - (lat - center[1]) * pxPerDeg * LAT_RATIO]
+    const left = w > 900 ? 332 : 0          // 左侧卡片的宽度
+    const top = 64                           // 顶部标题栏的高度
+    const cx = (w + left) / 2, cy = (h + top) / 2
+    const pxPerDeg = Math.min(((w - left) * 0.46) / SPAN, ((h - top) * 0.46) / (SPAN * LAT_RATIO))
+    return [cx + (lng - center[0]) * pxPerDeg, cy - (lat - center[1]) * pxPerDeg * LAT_RATIO]
   }
 
-  function draw(snapshot) {
+  function draw(snapshot, layers) {
     const w = el.clientWidth, h = el.clientHeight
     ctx.fillStyle = '#0b1220'
     ctx.fillRect(0, 0, w, h)
@@ -56,7 +58,7 @@ export function createCanvasRenderer(el, { center }) {
     ctx.strokeStyle = COLORS.pickup
     ctx.globalAlpha = 0.6
     ctx.lineWidth = 1
-    for (const o of snapshot.orders) {
+    for (const o of layers.lines ? snapshot.orders : []) {
       const from = o.driverId != null && pos.get(o.driverId)
       if (!from) continue
       const [x, y] = project(o.lng, o.lat)
@@ -66,13 +68,14 @@ export function createCanvasRenderer(el, { center }) {
 
     // 司机
     for (const d of snapshot.drivers) {
+      if (!showDriver(d.status, layers)) continue
       const [x, y] = pos.get(d.id)
       ctx.fillStyle = driverColor(d.status)
       ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill()
     }
 
     // 乘客：等待派单实心红点，司机在路上的画橙色圆环
-    for (const o of snapshot.orders) {
+    for (const o of layers.orders ? snapshot.orders : []) {
       const [x, y] = project(o.lng, o.lat)
       ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2)
       if (isPending(o)) { ctx.fillStyle = COLORS.pending; ctx.fill() }
@@ -81,10 +84,12 @@ export function createCanvasRenderer(el, { center }) {
   }
 
   return {
-    render(snapshot) {
+    render(snapshot, layers) {
       last = snapshot
-      draw(snapshot)
+      lastLayers = layers
+      draw(snapshot, layers)
     },
+    setMapStyle() {},
     destroy() {
       observer.disconnect()
       canvas.remove()

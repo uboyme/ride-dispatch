@@ -1,17 +1,21 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { Van } from '@element-plus/icons-vue'
 import { fetchSnapshot } from './api.js'
 import MapView from './components/MapView.vue'
-import Sparkline from './components/Sparkline.vue'
+import TrendChart from './components/TrendChart.vue'
 
 const POLL_MS = 2000            // 每 2 秒拉一次快照（后端每秒最多生成一次）
-const HISTORY = 60              // 忙碌比例保留最近 60 个点 = 2 分钟
+const HISTORY = 60              // 趋势图保留最近 60 个点 = 2 分钟
 
 const snapshot = ref(null)
 const error = ref('')
 const mode = ref('')
-const busyHistory = ref([])
+const trend = ref([])
 const now = ref(Date.now())
+const mapStyle = ref('amap://styles/darkblue')
+const layers = reactive({ available: true, dispatched: true, inService: true, orders: true, lines: true })
+
 let timer = null
 let ticker = null
 let loading = false
@@ -24,11 +28,11 @@ async function poll() {
     const s = await fetchSnapshot()
     snapshot.value = s
     error.value = ''
-    const online = s.stats.online
-    const busy = online ? (s.stats.dispatched + s.stats.inService) / online : 0
-    busyHistory.value = [...busyHistory.value, busy].slice(-HISTORY)
+    const { online, dispatched, inService } = s.stats
+    const busy = online ? Math.round(((dispatched + inService) / online) * 100) : 0
+    trend.value = [...trend.value, { t: s.generatedAt, v: busy }].slice(-HISTORY)
   } catch (e) {
-    error.value = `获取数据失败：${e.message}`
+    error.value = e.message
   } finally {
     loading = false
   }
@@ -43,72 +47,138 @@ onBeforeUnmount(() => { clearInterval(timer); clearInterval(ticker) })
 
 const stats = computed(() => snapshot.value?.stats)
 const pct = (n) => (stats.value?.online ? Math.round((n / stats.value.online) * 100) : 0)
-const busyPct = computed(() => (stats.value ? pct(stats.value.dispatched + stats.value.inService) : 0))
-const ageSec = computed(() => (snapshot.value ? Math.max(0, Math.round((now.value - snapshot.value.generatedAt) / 1000)) : null))
-const modeText = computed(() => ({
-  amap: '',
-  canvas: '未配置高德 Key，使用简易画布显示',
-  'canvas-fallback': '高德地图加载失败，使用简易画布显示',
-}[mode.value] || ''))
+const busyPct = computed(() => (trend.value.length ? trend.value[trend.value.length - 1].v : 0))
+
+const driverRows = computed(() => stats.value ? [
+  { key: 'available', label: '空闲', count: stats.value.available, color: 'var(--available)' },
+  { key: 'dispatched', label: '已派单', count: stats.value.dispatched, color: 'var(--dispatched)' },
+  { key: 'inService', label: '服务中', count: stats.value.inService, color: 'var(--in-service)' },
+] : [])
+
+// 连接状态：数据超过 5 秒没更新就算延迟
+const status = computed(() => {
+  if (error.value) return { type: 'danger', text: '连接失败' }
+  if (!snapshot.value) return { type: 'info', text: '连接中' }
+  const age = (now.value - snapshot.value.generatedAt) / 1000
+  return age > 5 ? { type: 'warning', text: `延迟 ${Math.round(age)} 秒` } : { type: 'success', text: '实时' }
+})
+const updatedAt = computed(() => snapshot.value
+  ? new Date(snapshot.value.generatedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '--:--:--')
+
+const styleOptions = [
+  { label: '深色', value: 'amap://styles/darkblue' },
+  { label: '标准', value: 'amap://styles/normal' },
+]
 </script>
 
 <template>
-  <MapView :snapshot="snapshot" @mode="mode = $event" />
+  <MapView :snapshot="snapshot" :layers="layers" :map-style="mapStyle" @mode="mode = $event" />
 
-  <aside class="panel">
-    <h1>网约车派单 · 实时地图</h1>
+  <!-- 顶部标题栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <el-icon :size="22" color="#60a5fa"><Van /></el-icon>
+      <span class="title">网约车派单 · 实时监控</span>
+      <span class="sub">Spring Boot · Redis GEO · RabbitMQ · WebSocket</span>
+    </div>
+    <div class="right">
+      <el-segmented v-if="mode === 'amap'" v-model="mapStyle" :options="styleOptions" size="small" />
+      <span class="updated">更新于 {{ updatedAt }}</span>
+      <el-tag :type="status.type" effect="dark" round size="small">{{ status.text }}</el-tag>
+    </div>
+  </header>
 
-    <template v-if="stats">
-      <div class="big">
-        <span class="num">{{ stats.online }}</span>
-        <span class="label">在线司机</span>
-      </div>
+  <el-alert v-if="mode && mode !== 'amap'" class="notice" type="info" show-icon :closable="false"
+            :title="mode === 'canvas' ? '未配置高德地图 Key，当前为简易画布' : '高德地图加载失败，当前为简易画布'"
+            description="在 .env 中填写 AMAP_KEY 和 AMAP_SECURITY_CODE 后重新构建，即可显示真实地图" />
 
-      <ul class="rows">
-        <li><i class="dot" style="background: var(--available)"></i>空闲<b>{{ stats.available }}</b><em>{{ pct(stats.available) }}%</em></li>
-        <li><i class="dot" style="background: var(--dispatched)"></i>已派单<b>{{ stats.dispatched }}</b><em>{{ pct(stats.dispatched) }}%</em></li>
-        <li><i class="dot" style="background: var(--in-service)"></i>服务中<b>{{ stats.inService }}</b><em>{{ pct(stats.inService) }}%</em></li>
-      </ul>
+  <el-alert v-if="error" class="notice" type="error" show-icon :closable="false"
+            :title="`获取数据失败：${error}`" description="检查后端是否启动；数据恢复后会自动继续刷新" />
 
-      <ul class="rows">
-        <li><i class="dot" style="background: var(--pending)"></i>等待派单<b>{{ stats.pendingOrders }}</b><em>单</em></li>
-        <li><i class="ring" style="border-color: var(--pickup)"></i>司机在路上<b>{{ stats.pickupOrders }}</b><em>单</em></li>
-      </ul>
+  <!-- 左侧数据卡片 -->
+  <aside class="left">
+    <el-card class="glass" shadow="never">
+      <template #header>司机</template>
+      <el-skeleton v-if="!stats" :rows="3" animated />
+      <template v-else>
+        <el-statistic title="在线司机" :value="stats.online" />
+        <div v-for="row in driverRows" :key="row.key" class="row">
+          <div class="row-head">
+            <i class="dot" :style="{ background: row.color }"></i>
+            <span>{{ row.label }}</span>
+            <b>{{ row.count }}</b>
+            <em>{{ pct(row.count) }}%</em>
+          </div>
+          <el-progress :percentage="pct(row.count)" :color="row.color" :stroke-width="5" :show-text="false" />
+        </div>
+      </template>
+    </el-card>
 
-      <div class="spark-box">
-        <div class="spark-title">忙碌比例 <b>{{ busyPct }}%</b><span>最近 2 分钟</span></div>
-        <Sparkline :values="busyHistory" />
-      </div>
-    </template>
-    <p v-else-if="!error" class="muted">加载中…</p>
+    <el-card class="glass" shadow="never">
+      <template #header>订单</template>
+      <el-row v-if="stats" :gutter="12">
+        <el-col :span="12">
+          <el-statistic :value="stats.pendingOrders">
+            <template #title><span class="stat-title"><i class="dot" style="background: var(--pending)"></i>等待派单</span></template>
+          </el-statistic>
+        </el-col>
+        <el-col :span="12">
+          <el-statistic :value="stats.pickupOrders">
+            <template #title><span class="stat-title"><i class="ring" style="border-color: var(--pickup)"></i>司机在路上</span></template>
+          </el-statistic>
+        </el-col>
+      </el-row>
+      <el-skeleton v-else :rows="1" animated />
+    </el-card>
 
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="ageSec !== null" class="muted">{{ ageSec <= 2 ? '实时' : `${ageSec} 秒前` }}更新 · 每 2 秒刷新</p>
-    <p v-if="modeText" class="muted">{{ modeText }}</p>
+    <el-card class="glass" shadow="never">
+      <template #header>
+        <div class="card-head">忙碌比例<span>最近 2 分钟</span><b>{{ busyPct }}%</b></div>
+      </template>
+      <TrendChart :points="trend" />
+    </el-card>
   </aside>
+
+  <!-- 右下角：图层开关兼图例 -->
+  <el-card class="glass layers" shadow="never">
+    <template #header>图层</template>
+    <el-checkbox v-model="layers.available"><i class="dot" style="background: var(--available)"></i> 空闲司机</el-checkbox>
+    <el-checkbox v-model="layers.dispatched"><i class="dot" style="background: var(--dispatched)"></i> 已派单司机</el-checkbox>
+    <el-checkbox v-model="layers.inService"><i class="dot" style="background: var(--in-service)"></i> 服务中司机</el-checkbox>
+    <el-checkbox v-model="layers.orders"><i class="dot" style="background: var(--pending)"></i> 乘客上车点</el-checkbox>
+    <el-checkbox v-model="layers.lines"><i class="line"></i> 司机 → 乘客</el-checkbox>
+  </el-card>
 </template>
 
 <style scoped>
-.panel {
-  position: absolute; top: 16px; left: 16px; width: 252px;
-  padding: 16px; border-radius: 12px;
-  background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(148, 163, 184, 0.2);
-  backdrop-filter: blur(6px);
-  font-size: 13px; z-index: 10;
+.topbar {
+  position: absolute; top: 0; left: 0; right: 0; height: 56px; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+  background: linear-gradient(180deg, rgba(11, 18, 32, 0.95), rgba(11, 18, 32, 0.6));
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
 }
-h1 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
-.big { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-.big .num { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.big .label { color: #94a3b8; }
-.rows { list-style: none; margin: 0 0 10px; padding: 8px 0 0; border-top: 1px solid rgba(148, 163, 184, 0.15); }
-.rows li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
-.rows b { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; }
-.rows em { width: 34px; text-align: right; color: #94a3b8; font-style: normal; font-variant-numeric: tabular-nums; }
-.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.ring { width: 9px; height: 9px; border-radius: 50%; border: 2px solid; display: inline-block; }
-.spark-box { border-top: 1px solid rgba(148, 163, 184, 0.15); padding-top: 8px; }
-.spark-title { display: flex; align-items: baseline; gap: 6px; margin-bottom: 6px; }
-.spark-title span { margin-left: auto; color: #94a3b8; font-size: 12px; }
-.muted { color: #94a3b8; font-size: 12px; margin: 8px 0 0; }
-.error { color: #fca5a5; font-size: 12px; margin: 8px 0 0; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.title { font-size: 17px; font-weight: 600; letter-spacing: 1px; }
+.sub { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 6px; }
+.right { display: flex; align-items: center; gap: 14px; }
+.updated { font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+
+.notice { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); width: 460px; z-index: 20; }
+
+.left { position: absolute; top: 72px; left: 16px; width: 300px; z-index: 10; display: flex; flex-direction: column; gap: 12px; }
+.row { margin-top: 10px; }
+.row-head { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 4px; }
+.row-head b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.row-head em { width: 36px; text-align: right; font-style: normal; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+.stat-title { display: inline-flex; align-items: center; gap: 6px; }
+.card-head { display: flex; align-items: baseline; gap: 8px; }
+.card-head span { font-weight: 400; font-size: 12px; color: var(--el-text-color-secondary); }
+.card-head b { margin-left: auto; font-size: 15px; color: #60a5fa; }
+
+.layers { position: absolute; right: 16px; bottom: 24px; width: 180px; z-index: 10; }
+.layers :deep(.el-card__body) { display: flex; flex-direction: column; padding: 6px 16px 10px; }
+.layers .el-checkbox { margin-right: 0; height: 28px; }
+/* 勾选后文字不变蓝，保持和图例一样的颜色 */
+.layers :deep(.el-checkbox__input.is-checked + .el-checkbox__label) { color: var(--el-text-color-primary); }
+.line { width: 14px; height: 0; border-top: 2px solid var(--pickup); display: inline-block; vertical-align: middle; }
 </style>

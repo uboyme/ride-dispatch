@@ -1,5 +1,5 @@
 import AMapLoader from '@amap/amap-jsapi-loader'
-import { COLORS, isPending } from '../colors.js'
+import { COLORS, isPending, showDriver } from '../colors.js'
 import { DriverStatus } from '../api.js'
 
 // 高德地图渲染：2000 个司机点用"海量点"图层（MassMarks）一次画完，
@@ -14,7 +14,7 @@ function dotIcon(color, r, ring = false) {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
 }
 
-export async function createAmapRenderer(el, { key, securityCode, center }) {
+export async function createAmapRenderer(el, { key, securityCode, center, mapStyle }) {
   // 安全密钥必须在加载 JS API 之前设置
   window._AMapSecurityConfig = { securityJsCode: securityCode }
   const AMap = await AMapLoader.load({ key, version: '2.0', plugins: ['AMap.Scale'] })
@@ -22,7 +22,7 @@ export async function createAmapRenderer(el, { key, securityCode, center }) {
   const map = new AMap.Map(el, {
     zoom: 14,
     center,
-    mapStyle: 'amap://styles/darkblue',
+    mapStyle: mapStyle || 'amap://styles/darkblue',
     viewMode: '2D',
   })
   map.addControl(new AMap.Scale())
@@ -52,20 +52,24 @@ export async function createAmapRenderer(el, { key, securityCode, center }) {
   map.add(lines)
 
   return {
-    render(snapshot) {
+    // layers：图层开关，{ available, dispatched, inService, orders, lines }
+    render(snapshot, layers) {
       const pos = new Map()
-      const driverData = snapshot.drivers.map((d) => {
+      const driverData = []
+      for (const d of snapshot.drivers) {
         pos.set(d.id, [d.lng, d.lat])
-        return { lnglat: [d.lng, d.lat], style: d.status - DriverStatus.AVAILABLE, id: d.id }
-      })
+        if (showDriver(d.status, layers)) {
+          driverData.push({ lnglat: [d.lng, d.lat], style: d.status - DriverStatus.AVAILABLE, id: d.id })
+        }
+      }
       drivers.setData(driverData)
 
-      passengers.setData(snapshot.orders.map((o) => ({
+      passengers.setData(layers.orders ? snapshot.orders.map((o) => ({
         lnglat: [o.lng, o.lat], style: isPending(o) ? 0 : 1, id: o.id,
-      })))
+      })) : [])
 
       const next = new AMap.OverlayGroup()
-      for (const o of snapshot.orders) {
+      for (const o of layers.lines ? snapshot.orders : []) {
         const from = o.driverId != null && pos.get(o.driverId)
         if (!from) continue
         next.addOverlay(new AMap.Polyline({
@@ -79,6 +83,10 @@ export async function createAmapRenderer(el, { key, securityCode, center }) {
       map.remove(lines)
       map.add(next)
       lines = next
+    },
+    // 底图风格：深色适合大屏，标准更像平时用的导航地图
+    setMapStyle(style) {
+      map.setMapStyle(style)
     },
     destroy() {
       map.destroy()
