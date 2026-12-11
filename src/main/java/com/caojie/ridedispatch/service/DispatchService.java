@@ -80,7 +80,7 @@ public class DispatchService {
                 meterRegistry.counter("ride.dispatch.conflict").increment();
                 continue;
             }
-
+            eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
             redis.opsForGeo().remove(key, driverId.toString());
 
             // 订单：待派单 → 已派单，记录派单时间（超时判断用）
