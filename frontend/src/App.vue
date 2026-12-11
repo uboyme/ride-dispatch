@@ -13,7 +13,7 @@ const error = ref('')
 const mode = ref('')
 const trend = ref([])
 const now = ref(Date.now())
-const mapStyle = ref('amap://styles/darkblue')
+const mapStyle = ref('amap://styles/normal')
 const layers = reactive({ available: true, dispatched: true, inService: true, orders: true, lines: true })
 
 let timer = null
@@ -66,8 +66,9 @@ const updatedAt = computed(() => snapshot.value
   ? new Date(snapshot.value.generatedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '--:--:--')
 
 const styleOptions = [
-  { label: '深色', value: 'amap://styles/darkblue' },
   { label: '标准', value: 'amap://styles/normal' },
+  { label: '浅色', value: 'amap://styles/whitesmoke' },
+  { label: '深色', value: 'amap://styles/darkblue' },
 ]
 </script>
 
@@ -77,14 +78,14 @@ const styleOptions = [
   <!-- 顶部标题栏 -->
   <header class="topbar">
     <div class="brand">
-      <el-icon :size="22" color="#60a5fa"><Van /></el-icon>
+      <el-icon :size="22" color="var(--el-color-primary)"><Van /></el-icon>
       <span class="title">网约车派单 · 实时监控</span>
       <span class="sub">Spring Boot · Redis GEO · RabbitMQ · WebSocket</span>
     </div>
     <div class="right">
       <el-segmented v-if="mode === 'amap'" v-model="mapStyle" :options="styleOptions" size="small" />
       <span class="updated">更新于 {{ updatedAt }}</span>
-      <el-tag :type="status.type" effect="dark" round size="small">{{ status.text }}</el-tag>
+      <el-tag :type="status.type" effect="light" round>{{ status.text }}</el-tag>
     </div>
   </header>
 
@@ -147,6 +148,7 @@ const styleOptions = [
     <el-checkbox v-model="layers.inService"><i class="dot" style="background: var(--in-service)"></i> 服务中司机</el-checkbox>
     <el-checkbox v-model="layers.orders"><i class="dot" style="background: var(--pending)"></i> 乘客上车点</el-checkbox>
     <el-checkbox v-model="layers.lines"><i class="line"></i> 司机 → 乘客</el-checkbox>
+    <el-text v-if="mode === 'amap'" size="small" type="info" class="hint">点击地图上的点查看详情</el-text>
   </el-card>
 </template>
 
@@ -154,8 +156,9 @@ const styleOptions = [
 .topbar {
   position: absolute; top: 0; left: 0; right: 0; height: 56px; z-index: 20;
   display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
-  background: linear-gradient(180deg, rgba(11, 18, 32, 0.95), rgba(11, 18, 32, 0.6));
-  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid var(--el-border-color-light);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 .brand { display: flex; align-items: center; gap: 10px; }
 .title { font-size: 17px; font-weight: 600; letter-spacing: 1px; }
@@ -173,12 +176,13 @@ const styleOptions = [
 .stat-title { display: inline-flex; align-items: center; gap: 6px; }
 .card-head { display: flex; align-items: baseline; gap: 8px; }
 .card-head span { font-weight: 400; font-size: 12px; color: var(--el-text-color-secondary); }
-.card-head b { margin-left: auto; font-size: 15px; color: #60a5fa; }
+.card-head b { margin-left: auto; font-size: 15px; color: var(--in-service); }
 
 .layers { position: absolute; right: 16px; bottom: 24px; width: 180px; z-index: 10; }
 .layers :deep(.el-card__body) { display: flex; flex-direction: column; padding: 6px 16px 10px; }
 .layers .el-checkbox { margin-right: 0; height: 28px; }
 /* 勾选后文字不变蓝，保持和图例一样的颜色 */
 .layers :deep(.el-checkbox__input.is-checked + .el-checkbox__label) { color: var(--el-text-color-primary); }
-.line { width: 14px; height: 0; border-top: 2px solid var(--pickup); display: inline-block; vertical-align: middle; }
+.hint { margin-top: 4px; }
+.line { width: 14px; height: 0; border-top: 2px dashed var(--pickup); display: inline-block; vertical-align: middle; }
 </style>

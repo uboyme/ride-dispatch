@@ -1,7 +1,7 @@
 import { COLORS, driverColor, isPending, showDriver } from '../colors.js'
 
 // 备用渲染：没配置高德 Key，或者高德加载失败时，用 Canvas 在深色背景上画点。
-// 没有底图，但司机、乘客、连线和高德版一样，方便本地调试。
+// 没有真实底图（只有网格），但司机、乘客、连线和高德版一样，方便本地调试。
 
 const SPAN = 0.025   // 以中心点为准，经纬度各显示 ±0.025 度（约 ±2.5 公里）
 
@@ -39,11 +39,11 @@ export function createCanvasRenderer(el, { center }) {
 
   function draw(snapshot, layers) {
     const w = el.clientWidth, h = el.clientHeight
-    ctx.fillStyle = '#0b1220'
+    ctx.fillStyle = '#f1f5f9'
     ctx.fillRect(0, 0, w, h)
 
     // 网格：每 0.005 度一条线，约 500 米
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)'
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.15)'
     ctx.lineWidth = 1
     for (let d = -SPAN; d <= SPAN + 1e-9; d += 0.005) {
       const [x] = project(center[0] + d, center[1])
@@ -56,8 +56,9 @@ export function createCanvasRenderer(el, { center }) {
 
     // 连线：司机 → 乘客上车点
     ctx.strokeStyle = COLORS.pickup
-    ctx.globalAlpha = 0.6
-    ctx.lineWidth = 1
+    ctx.globalAlpha = 0.85
+    ctx.lineWidth = 1.5
+    ctx.setLineDash([5, 3])
     for (const o of layers.lines ? snapshot.orders : []) {
       const from = o.driverId != null && pos.get(o.driverId)
       if (!from) continue
@@ -65,21 +66,24 @@ export function createCanvasRenderer(el, { center }) {
       ctx.beginPath(); ctx.moveTo(from[0], from[1]); ctx.lineTo(x, y); ctx.stroke()
     }
     ctx.globalAlpha = 1
+    ctx.setLineDash([])
 
     // 司机
     for (const d of snapshot.drivers) {
       if (!showDriver(d.status, layers)) continue
       const [x, y] = pos.get(d.id)
       ctx.fillStyle = driverColor(d.status)
-      ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill()
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 1
+      ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
     }
 
     // 乘客：等待派单实心红点，司机在路上的画橙色圆环
     for (const o of layers.orders ? snapshot.orders : []) {
       const [x, y] = project(o.lng, o.lat)
-      ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2)
-      if (isPending(o)) { ctx.fillStyle = COLORS.pending; ctx.fill() }
-      else { ctx.strokeStyle = COLORS.pickup; ctx.lineWidth = 1.5; ctx.stroke() }
+      ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2)
+      if (isPending(o)) { ctx.fillStyle = COLORS.pending; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke() }
+      else { ctx.fillStyle = '#fff'; ctx.strokeStyle = COLORS.pickup; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke() }
     }
   }
 
