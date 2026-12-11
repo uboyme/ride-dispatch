@@ -31,3 +31,11 @@ body {
 .info { font-size: 13px; line-height: 1.7; min-width: 170px; }
 .info .info-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
 .info .info-row { color: #606266; }
+
+/* 地图上选中的司机 / 乘客：外面一圈高亮（高德 Marker 的内容，所以写在全局样式里） */
+.halo {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid #111827; background: rgba(17, 24, 39, 0.08);
+  animation: halo 1.6s ease-in-out infinite;
+}
+@keyframes halo { 50% { transform: scale(1.15); } }

@@ -5,7 +5,7 @@ import { COLORS, driverColor, isPending, showDriver } from '../colors.js'
 
 const SPAN = 0.025   // 以中心点为准，经纬度各显示 ±0.025 度（约 ±2.5 公里）
 
-export function createCanvasRenderer(el, { center }) {
+export function createCanvasRenderer(el, { center, onSelect }) {
   const canvas = document.createElement('canvas')
   canvas.style.width = '100%'
   canvas.style.height = '100%'
@@ -14,6 +14,7 @@ export function createCanvasRenderer(el, { center }) {
   const ctx = canvas.getContext('2d')
   let last = null
   let lastLayers = null
+  let selected = null   // { type: 'driver' | 'order', id }
 
   const resize = () => {
     const dpr = window.devicePixelRatio || 1
@@ -26,16 +27,32 @@ export function createCanvasRenderer(el, { center }) {
   observer.observe(el)
 
   // 经纬度 → 画布坐标。纬度 1 度的距离比经度大（北京约 1.3 倍），纵向要乘上去，图形才不会被压扁；
-  // 缩放取能同时放下横向和纵向的那个。避开左侧卡片和顶部标题栏
+  // 缩放取能同时放下横向和纵向的那个
   const LAT_RATIO = 1.3
   function project(lng, lat) {
     const w = el.clientWidth, h = el.clientHeight
-    const left = w > 900 ? 332 : 0          // 左侧卡片的宽度
-    const top = 64                           // 顶部标题栏的高度
-    const cx = (w + left) / 2, cy = (h + top) / 2
-    const pxPerDeg = Math.min(((w - left) * 0.46) / SPAN, ((h - top) * 0.46) / (SPAN * LAT_RATIO))
+    const cx = w / 2, cy = h / 2
+    const pxPerDeg = Math.min((w * 0.46) / SPAN, (h * 0.46) / (SPAN * LAT_RATIO))
     return [cx + (lng - center[0]) * pxPerDeg, cy - (lat - center[1]) * pxPerDeg * LAT_RATIO]
   }
+
+  // 点击画布：找离鼠标最近的点（8 像素以内），通知外面选中它
+  canvas.addEventListener('click', (e) => {
+    if (!last) return
+    const rect = canvas.getBoundingClientRect()
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top
+    let best = null, bestDist = 64
+    const check = (type, item) => {
+      const [x, y] = project(item.lng, item.lat)
+      const dist = (x - mx) ** 2 + (y - my) ** 2
+      if (dist < bestDist) { bestDist = dist; best = { type, id: item.id } }
+    }
+    if (lastLayers.orders) last.orders.forEach((o) => check('order', o))
+    last.drivers.forEach((d) => { if (showDriver(d.status, lastLayers)) check('driver', d) })
+    selected = best
+    draw(last, lastLayers)
+    onSelect?.(best)
+  })
 
   function draw(snapshot, layers) {
     const w = el.clientWidth, h = el.clientHeight
@@ -85,6 +102,19 @@ export function createCanvasRenderer(el, { center }) {
       if (isPending(o)) { ctx.fillStyle = COLORS.pending; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.fill(); ctx.stroke() }
       else { ctx.fillStyle = '#fff'; ctx.strokeStyle = COLORS.pickup; ctx.lineWidth = 2.5; ctx.fill(); ctx.stroke() }
     }
+    drawHalo(snapshot)
+  }
+
+  function drawHalo(snapshot) {
+    if (!selected) return
+    const item = selected.type === 'driver'
+      ? snapshot.drivers.find((d) => d.id === selected.id)
+      : snapshot.orders.find((o) => o.id === selected.id)
+    if (!item) return
+    const [x, y] = project(item.lng, item.lat)
+    ctx.strokeStyle = '#111827'
+    ctx.lineWidth = 2
+    ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.stroke()
   }
 
   return {
@@ -92,6 +122,10 @@ export function createCanvasRenderer(el, { center }) {
       last = snapshot
       lastLayers = layers
       draw(snapshot, layers)
+    },
+    focus(sel) {
+      selected = sel
+      if (last) draw(last, lastLayers)
     },
     setMapStyle() {},
     destroy() {

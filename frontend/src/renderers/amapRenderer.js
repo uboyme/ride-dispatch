@@ -1,5 +1,5 @@
 import AMapLoader from '@amap/amap-jsapi-loader'
-import { COLORS, DRIVER_STATUS_TEXT, ORDER_STATUS_TEXT, driverColor, isPending, showDriver } from '../colors.js'
+import { COLORS, driverInfoHtml, isPending, orderInfoHtml, showDriver } from '../colors.js'
 import { DriverStatus } from '../api.js'
 
 // 高德地图渲染：2000 个司机点用"海量点"图层（MassMarks）一次画完，
@@ -14,9 +14,7 @@ function dotIcon(color, r, ring = false) {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
 }
 
-const fmt = (n) => n.toFixed(5)
-
-export async function createAmapRenderer(el, { key, securityCode, center, mapStyle }) {
+export async function createAmapRenderer(el, { key, securityCode, center, mapStyle, onSelect }) {
   // 安全密钥必须在加载 JS API 之前设置
   window._AMapSecurityConfig = { securityJsCode: securityCode }
   const AMap = await AMapLoader.load({ key, version: '2.0', plugins: ['AMap.Scale', 'AMap.ToolBar'] })
@@ -28,7 +26,7 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
     viewMode: '2D',
   })
   map.addControl(new AMap.Scale({ position: 'LB', offset: new AMap.Pixel(16, 16) }))
-  map.addControl(new AMap.ToolBar({ position: 'RT', offset: new AMap.Pixel(16, 72) }))
+  map.addControl(new AMap.ToolBar({ position: 'RT', offset: new AMap.Pixel(12, 12) }))
 
   const style = (color, r, ring) => ({
     url: dotIcon(color, r, ring),
@@ -52,31 +50,40 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
   })
   passengers.setMap(map)
 
-  // 点击司机 / 乘客：弹出信息窗体，显示编号、状态、坐标
-  const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -8), closeWhenClickMap: true })
-  let latest = null   // 最近一次快照，用来在弹窗里查司机 → 订单的关系
+  // 选中的司机 / 乘客：外面套一个高亮圆圈，并弹出信息窗体
+  const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -12), closeWhenClickMap: true })
+  const halo = new AMap.Marker({
+    content: '<div class="halo"></div>',
+    offset: new AMap.Pixel(-14, -14),
+    zIndex: 140,
+    bubble: true,
+  })
+  let latest = null      // 最近一次快照
+  let selected = null    // { type: 'driver' | 'order', id }
 
-  drivers.on('click', (e) => {
-    const d = e.data
-    const order = latest?.orders.find((o) => o.driverId === d.id)
-    info.setContent(`<div class="info">
-      <div class="info-title"><i class="dot" style="background:${driverColor(d.status)}"></i>司机 #${d.id}</div>
-      <div class="info-row">状态：${DRIVER_STATUS_TEXT[d.status] ?? d.status}</div>
-      <div class="info-row">位置：${fmt(d.lnglat[0])}, ${fmt(d.lnglat[1])}</div>
-      ${order ? `<div class="info-row">正在去接：订单 #${order.id}</div>` : ''}
-    </div>`)
-    info.open(map, d.lnglat)
-  })
-  passengers.on('click', (e) => {
-    const o = e.data
-    info.setContent(`<div class="info">
-      <div class="info-title"><i class="dot" style="background:${isPending(o) ? COLORS.pending : COLORS.pickup}"></i>订单 #${o.id}</div>
-      <div class="info-row">状态：${ORDER_STATUS_TEXT[o.status] ?? o.status}</div>
-      <div class="info-row">上车点：${fmt(o.lnglat[0])}, ${fmt(o.lnglat[1])}</div>
-      ${o.driverId != null ? `<div class="info-row">司机：#${o.driverId}</div>` : ''}
-    </div>`)
-    info.open(map, o.lnglat)
-  })
+  function find(sel) {
+    if (!latest || !sel) return null
+    return sel.type === 'driver'
+      ? latest.drivers.find((d) => d.id === sel.id)
+      : latest.orders.find((o) => o.id === sel.id)
+  }
+  function showSelected(move) {
+    const item = find(selected)
+    if (!item) { map.remove(halo); info.close(); return }
+    const pos = [item.lng, item.lat]
+    halo.setPosition(pos)
+    map.add(halo)
+    info.setContent(selected.type === 'driver'
+      ? driverInfoHtml(item, latest.orders.find((o) => o.driverId === item.id))
+      : orderInfoHtml(item))
+    info.open(map, pos)
+    if (move) map.setZoomAndCenter(Math.max(map.getZoom(), 16), pos)
+  }
+  info.on('close', () => { if (selected) { selected = null; map.remove(halo); onSelect?.(null) } })
+
+  // 点击地图上的点：通知外面（列表跟着选中、滚动过去）
+  drivers.on('click', (e) => { selected = { type: 'driver', id: e.data.id }; showSelected(false); onSelect?.(selected) })
+  passengers.on('click', (e) => { selected = { type: 'order', id: e.data.id }; showSelected(false); onSelect?.(selected) })
 
   // 司机 → 乘客 的连线，每次刷新整组替换
   let lines = new AMap.OverlayGroup()
@@ -117,6 +124,15 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
       map.remove(lines)
       map.add(next)
       lines = next
+
+      // 选中的司机会移动：高亮圈和弹窗跟着走
+      if (selected) showSelected(false)
+    },
+    // 列表里点了某一项：地图飞过去并弹窗；传 null 取消选中
+    focus(sel) {
+      selected = sel
+      if (sel) showSelected(true)
+      else { map.remove(halo); info.close() }
     },
     // 底图风格：标准 / 浅色 / 深色
     setMapStyle(style) {
