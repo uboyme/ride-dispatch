@@ -78,6 +78,8 @@ public class DispatchService {
             if (rows == 0) {
                 // 这个司机刚被别的订单抢走了，换下一个候选
                 meterRegistry.counter("ride.dispatch.conflict").increment();
+                // 影响 0 行说明他此刻不空闲，不该在 GEO 里；就算他刚好变回空闲，下次上报也会补回
+                redis.opsForGeo().remove(key, driverId.toString());
                 continue;
             }
             eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
