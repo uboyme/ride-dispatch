@@ -1,0 +1,15 @@
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; }
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  background: #0b1220;
+  color: #e5e7eb;
+}
+
+:root {
+  --available: #22c55e;   /* 空闲 */
+  --dispatched: #facc15;  /* 已派单，等司机接单 */
+  --in-service: #3b82f6;  /* 服务中 */
+  --pending: #ef4444;     /* 等待派单的乘客 */
+  --pickup: #fb923c;      /* 司机正在去接的乘客 */
+}

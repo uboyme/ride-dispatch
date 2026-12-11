@@ -1,0 +1,93 @@
+import { COLORS, driverColor, isPending } from '../colors.js'
+
+// 备用渲染：没配置高德 Key，或者高德加载失败时，用 Canvas 在深色背景上画点。
+// 没有底图，但司机、乘客、连线和高德版一样，方便本地调试。
+
+const SPAN = 0.025   // 以中心点为准，经纬度各显示 ±0.025 度（约 ±2.5 公里）
+
+export function createCanvasRenderer(el, { center }) {
+  const canvas = document.createElement('canvas')
+  canvas.style.width = '100%'
+  canvas.style.height = '100%'
+  canvas.style.display = 'block'
+  el.appendChild(canvas)
+  const ctx = canvas.getContext('2d')
+  let last = null
+
+  const resize = () => {
+    const dpr = window.devicePixelRatio || 1
+    canvas.width = el.clientWidth * dpr
+    canvas.height = el.clientHeight * dpr
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    if (last) draw(last)
+  }
+  const observer = new ResizeObserver(resize)
+  observer.observe(el)
+
+  // 经纬度 → 画布坐标。纬度 1 度的距离比经度大（北京约 1.3 倍），纵向要乘上去，图形才不会被压扁；
+  // 缩放取能同时放下横向和纵向的那个。左边有信息面板，画面足够宽时把中心往右挪一点
+  const LAT_RATIO = 1.3
+  function project(lng, lat) {
+    const w = el.clientWidth, h = el.clientHeight
+    const cx = w > 900 ? (w + 284) / 2 : w / 2
+    const usableW = w > 900 ? w - 284 : w
+    const pxPerDeg = Math.min((usableW * 0.46) / SPAN, (h * 0.46) / (SPAN * LAT_RATIO))
+    return [cx + (lng - center[0]) * pxPerDeg, h / 2 - (lat - center[1]) * pxPerDeg * LAT_RATIO]
+  }
+
+  function draw(snapshot) {
+    const w = el.clientWidth, h = el.clientHeight
+    ctx.fillStyle = '#0b1220'
+    ctx.fillRect(0, 0, w, h)
+
+    // 网格：每 0.005 度一条线，约 500 米
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)'
+    ctx.lineWidth = 1
+    for (let d = -SPAN; d <= SPAN + 1e-9; d += 0.005) {
+      const [x] = project(center[0] + d, center[1])
+      const [, y] = project(center[0], center[1] + d)
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke()
+    }
+
+    const pos = new Map(snapshot.drivers.map((d) => [d.id, project(d.lng, d.lat)]))
+
+    // 连线：司机 → 乘客上车点
+    ctx.strokeStyle = COLORS.pickup
+    ctx.globalAlpha = 0.6
+    ctx.lineWidth = 1
+    for (const o of snapshot.orders) {
+      const from = o.driverId != null && pos.get(o.driverId)
+      if (!from) continue
+      const [x, y] = project(o.lng, o.lat)
+      ctx.beginPath(); ctx.moveTo(from[0], from[1]); ctx.lineTo(x, y); ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+
+    // 司机
+    for (const d of snapshot.drivers) {
+      const [x, y] = pos.get(d.id)
+      ctx.fillStyle = driverColor(d.status)
+      ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill()
+    }
+
+    // 乘客：等待派单实心红点，司机在路上的画橙色圆环
+    for (const o of snapshot.orders) {
+      const [x, y] = project(o.lng, o.lat)
+      ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2)
+      if (isPending(o)) { ctx.fillStyle = COLORS.pending; ctx.fill() }
+      else { ctx.strokeStyle = COLORS.pickup; ctx.lineWidth = 1.5; ctx.stroke() }
+    }
+  }
+
+  return {
+    render(snapshot) {
+      last = snapshot
+      draw(snapshot)
+    },
+    destroy() {
+      observer.disconnect()
+      canvas.remove()
+    },
+  }
+}
