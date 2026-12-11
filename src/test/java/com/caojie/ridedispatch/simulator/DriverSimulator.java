@@ -598,7 +598,7 @@ public class DriverSimulator {
         }
     }
 
-    // 高峰相关：忙碌司机比例、位置上报走快 / 慢路径的比例、派单时抢司机失败的次数
+    // 高峰相关：忙碌司机比例、位置上报走快 / 慢路径的比例、派单冲突次数
     static void printPeakReport(long seconds, long at) throws Exception {
         String range = "[" + seconds + "s]";
         System.out.println("===== 忙碌程度（同一窗口）=====");
@@ -621,7 +621,7 @@ public class DriverSimulator {
         Map<String, Double> conflict = queryBy(
                 "sum by (job) (increase(ride_dispatch_conflict_total" + range + "))", "job", at);
         double conflicts = conflict.values().stream().mapToDouble(Double::doubleValue).sum();
-        System.out.printf(Locale.ROOT, "派单时抢司机失败（司机刚被别的订单抢走）：%.0f 次，每秒 %.1f 次%n",
+        System.out.printf(Locale.ROOT, "派单冲突（选中的司机已不空闲：被别的订单抢走，或残留在 GEO 里）：%.0f 次，每秒 %.1f 次%n",
                 conflicts, conflicts / seconds);
     }
 

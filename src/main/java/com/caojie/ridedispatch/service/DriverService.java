@@ -35,7 +35,7 @@ public class DriverService {
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
     private final MeterRegistry meterRegistry;
-    private final ApplicationEventPublisher eventPublisher;   // import org.springframework.context.ApplicationEventPublisher
+    private final ApplicationEventPublisher eventPublisher;
     private final DriverStatusCache statusCache;
 
     // 司机的服务类型几乎不会变，第一次查 MySQL 后记在内存里，以后直接用
