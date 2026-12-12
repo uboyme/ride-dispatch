@@ -1,5 +1,7 @@
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; overflow: hidden; }
+/* 窄屏改成上下排列后内容比屏幕高，要允许整页滚动 */
+@media (max-width: 900px) { html, body, #app { height: auto; overflow: auto; } }
 body {
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   background: #f7f7f5;

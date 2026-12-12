@@ -203,4 +203,25 @@ const legend = [
 .card { margin-top: auto; border: 1px solid #e6e6e2; border-radius: 14px; padding: 14px 16px 6px; }
 .card-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; color: #6b6b66; }
 .card-head b { font-size: 18px; font-weight: 500; color: #1d1d1b; }
+
+/* 手机等窄屏：右侧面板固定 520px 宽，屏幕不够时地图会被挤成 0 宽，所以改成上下排列：地图在上、面板在下，整页可以滚动 */
+@media (max-width: 900px) {
+  .page { height: auto; min-height: 100vh; padding: 0; }
+  .board { border-radius: 0; border: 0; }
+  .header { height: 52px; padding: 0 14px; gap: 8px; }
+  .title { font-size: 16px; }
+  .subtitle { display: none; }
+  .status { font-size: 12px; }
+  .body { flex-direction: column; }
+  .map-area { flex: none; height: 62vh; border-right: 0; border-bottom: 1px solid #ededea; }
+  .legend { left: 10px; bottom: 10px; padding: 4px; }
+  .legend button { font-size: 12px; padding: 3px 6px; }
+  .panel { width: auto; padding: 16px 14px; overflow: visible; }
+  .tiles { gap: 10px; }
+  .tile { min-height: 0; padding: 12px 14px; }
+  .tile-value { font-size: 24px; }
+  .events { min-height: 0; }
+  .events li { font-size: 13px; }
+  .card { margin-top: 16px; }
+}
 </style>
