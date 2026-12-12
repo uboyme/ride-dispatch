@@ -55,6 +55,8 @@ public class DriverService {
     // 司机最后一次上报位置的时间：member = 司机 ID，score = 毫秒时间戳。
     // 用 ZSet 是因为它按分数排好了序，ZRANGEBYSCORE 0 ~ (现在 - 5 分钟) 一条命令就能找出所有"5 分钟没上报"的司机
     public static final String HEARTBEAT_KEY = "driver:heartbeat";
+
+    // 所有司机的最新位置（地图用）：field = 司机 ID，value = "lng,lat"
     public static final String POSITION_KEY = "driver:pos";
 
     private final DriverMapper driverMapper;

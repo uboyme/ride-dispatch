@@ -53,6 +53,7 @@ ride-dispatch:
   order-retention-hours: 0
   # 每小时第 17 分钟清理一次（错开整点，避免和别的定时任务挤在一起）
   order-cleanup-cron: "0 17 * * * *"
+
 server:
   tomcat:
     mbeanregistry:
