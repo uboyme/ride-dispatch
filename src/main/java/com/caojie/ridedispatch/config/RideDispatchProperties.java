@@ -16,7 +16,9 @@ public record RideDispatchProperties(
         String geoKeyPrefix,
         long acceptTimeoutSeconds,
         long dispatchGiveUpMinutes,
-        long timeoutFallbackGraceSeconds) {
+        long timeoutFallbackGraceSeconds,
+        long heartbeatTimeoutSeconds,     // 司机多久没上报位置算失联
+        int orderRetentionHours) {
 
     public String geoKey(ServiceType serviceType) {
         return geoKeyPrefix + serviceType.getCode();
