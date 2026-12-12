@@ -1,0 +1,57 @@
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; }
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  background: #f7f7f5;
+  color: var(--el-text-color-primary);
+}
+
+/* 状态颜色：和 colors.js 保持一致。颜色越少越安静：只有空闲（绿）和派单相关（蓝、珊瑚红）是彩色 */
+:root {
+  --available: #1d9e75;
+  --dispatched: #378add;
+  --in-service: #a3a39b;
+  --pending: #d85a30;
+  --pickup: #d85a30;
+}
+
+/* 浮在地图上的卡片：白色半透明 + 阴影，让底图透出来一点 */
+.glass.el-card {
+  --el-card-bg-color: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+.glass .el-card__header { padding: 10px 16px; font-size: 14px; font-weight: 600; }
+.glass .el-card__body { padding: 14px 16px; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+.ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; display: inline-block; flex: none; }
+
+/* 高德信息窗体（点击司机 / 乘客时弹出） */
+.info { font-size: 13px; line-height: 1.7; min-width: 170px; }
+.info .info-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.info .info-row { color: #606266; }
+
+/* 地图上选中的司机 / 乘客：外面一圈高亮（高德 Marker 的内容，所以写在全局样式里） */
+.halo {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 2px solid #111827; background: rgba(17, 24, 39, 0.08);
+  animation: halo 1.6s ease-in-out infinite;
+}
+@keyframes halo { 50% { transform: scale(1.15); } }
+
+/* 等待派单的乘客：中间一个红点，外面一圈圈往外扩散的水波纹 */
+.ripple { position: relative; width: 18px; height: 18px; cursor: pointer; }
+.ripple i, .ripple::before, .ripple::after { position: absolute; border-radius: 50%; content: ''; }
+.ripple i { inset: 4px; background: var(--pending); border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); z-index: 1; }
+.ripple::before, .ripple::after { inset: 0; background: var(--pending); opacity: 0.5; animation: ripple 2s ease-out infinite; }
+.ripple::after { animation-delay: 1s; }
+@keyframes ripple { to { transform: scale(3.2); opacity: 0; } }
+
+/* 派单聚光的标签：白色小胶囊 */
+.spot-label {
+  white-space: nowrap; font-size: 12px; color: #303133;
+  background: #fff; border-radius: 14px; padding: 5px 12px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.15); transform: translateY(-6px);
+}
+.spot-label b { color: var(--pending); margin-right: 4px; }
