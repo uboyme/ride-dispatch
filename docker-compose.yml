@@ -99,6 +99,27 @@ services:
       - "${WEB_PORT:-80}:80"
     mem_limit: 64m
 
+  # 常驻演示的司机模拟器：让线上大屏随时打开都有车在跑。
+  # 默认不启动（profiles），只在服务器上手动开：docker compose --profile demo up -d --build simulator
+  # 50 个司机、每 2 秒一单、行程 60 秒，估算约 0.5 × 60 = 30 个司机在忙（约 60%）
+  simulator:
+    build:
+      context: .
+      dockerfile: docker/simulator.Dockerfile
+    image: ride-dispatch-simulator
+    profiles: ["demo"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      # 直接访问容器网络里的 app:8080，不经过 Nginx；seconds 设成 10 年 = 一直跑
+      SIM_OPTS: >-
+        -Xmx96m
+        -Durl=http://app:8080
+        -Ddrivers=50 -Dseconds=315360000 -Dwarmup=60 -Dramp=60
+        -Dpassengers=1 -DorderIntervalMs=2000 -DtripSeconds=60
+    mem_limit: 192m
+
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: ["monitoring"]          # 可选服务：只有加 --profile monitoring 才启动

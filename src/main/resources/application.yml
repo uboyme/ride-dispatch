@@ -46,6 +46,13 @@ ride-dispatch:
   timeout-fallback-interval-ms: 30000
   # 兜底只处理超时后又过了这么多秒还没处理的订单，避免和消息抢
   timeout-fallback-grace-seconds: 10
+  # 司机多久没上报位置算失联：自动下线，手上的订单由系统取消（防止"幽灵司机"）
+  heartbeat-timeout-seconds: 300
+  heartbeat-check-interval-ms: 60000
+  # 已结束（完成 / 取消）的订单保留多少小时，之后定时分批删除；0 = 不清理
+  order-retention-hours: 0
+  # 每小时第 17 分钟清理一次（错开整点，避免和别的定时任务挤在一起）
+  order-cleanup-cron: "0 17 * * * *"
 
 server:
   tomcat:

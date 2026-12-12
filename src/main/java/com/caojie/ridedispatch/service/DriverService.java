@@ -25,12 +25,36 @@ import java.util.concurrent.ConcurrentHashMap;
 @Service
 @RequiredArgsConstructor
 public class DriverService {
-    // 记位置 + 只在司机已经在 GEO 里时更新 GEO，一次往返完成
-    // KEYS[1] = GEO key，KEYS[2] = 位置 Hash；ARGV = lng, lat, driverId
-    // GEOADD XX：不存在就什么都不做；CH：返回位置真的变了的成员数（1 = 更新了，0 = 不在 GEO 里或位置没变）
+    /*
+     * 上报位置用的 Lua 脚本：记位置 + 记心跳 + 只在司机已经在 GEO 里时更新 GEO，一次往返完成。
+     *
+     * KEYS（要操作的 Redis key）：
+     *   KEYS[1]  GEO key，如 driver:geo:1      派单用的空闲司机名单（按服务类型分开）
+     *   KEYS[2]  driver:pos                    所有司机的最新位置（Hash，地图用）
+     *   KEYS[3]  driver:heartbeat              所有司机最后一次上报的时间（ZSet，心跳检测用）
+     *
+     * ARGV（参数）：
+     *   ARGV[1]  经度 lng
+     *   ARGV[2]  纬度 lat
+     *   ARGV[3]  司机 ID（三个结构里的成员名都用它）
+     *   ARGV[4]  当前时间，毫秒时间戳（心跳 ZSet 的分数）
+     *
+     * 三条命令：
+     *   HSET    driver:pos 司机ID "lng,lat"         不管什么状态都记位置
+     *   ZADD    driver:heartbeat 时间戳 司机ID       不管什么状态都记心跳
+     *   GEOADD  GEO key XX CH lng lat 司机ID         XX：司机不在 GEO 里就什么都不做（只更新、不新增）；
+     *                                              CH：返回位置真的变了的成员数
+     *
+     * 返回值：GEOADD 的结果。1 = 司机在 GEO 里（空闲）且位置更新了；0 = 不在 GEO 里（忙碌 / 离线），或位置没变
+     */
     private static final RedisScript<Long> REPORT_AND_GEO_UPDATE_IF_PRESENT = RedisScript.of(
             "redis.call('HSET', KEYS[2], ARGV[3], ARGV[1] .. ',' .. ARGV[2]) " +
+                    "redis.call('ZADD', KEYS[3], ARGV[4], ARGV[3]) " +
                     "return redis.call('GEOADD', KEYS[1], 'XX', 'CH', ARGV[1], ARGV[2], ARGV[3])", Long.class);
+
+    // 司机最后一次上报位置的时间：member = 司机 ID，score = 毫秒时间戳。
+    // 用 ZSet 是因为它按分数排好了序，ZRANGEBYSCORE 0 ~ (现在 - 5 分钟) 一条命令就能找出所有"5 分钟没上报"的司机
+    public static final String HEARTBEAT_KEY = "driver:heartbeat";
 
     // 所有司机的最新位置（地图用）：field = 司机 ID，value = "lng,lat"
     public static final String POSITION_KEY = "driver:pos";
@@ -134,17 +158,20 @@ public class DriverService {
         eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
         redis.opsForGeo().remove(properties.geoKey(driver.getServiceType()), driverId.toString());
         redis.opsForHash().delete(POSITION_KEY, driverId.toString());
+        redis.opsForZSet().remove(HEARTBEAT_KEY, driverId.toString());
     }
 
     // 记位置，并且只在司机已经在 GEO 里（= 空闲）时更新 GEO；返回 true 表示 GEO 更新成功
     private boolean reportAndGeoUpdateIfPresent(String geoKey, Long driverId, double lng, double lat) {
-        Long changed = redis.execute(REPORT_AND_GEO_UPDATE_IF_PRESENT, List.of(geoKey, POSITION_KEY),
-                Double.toString(lng), Double.toString(lat), driverId.toString());
+        Long changed = redis.execute(REPORT_AND_GEO_UPDATE_IF_PRESENT, List.of(geoKey, POSITION_KEY, HEARTBEAT_KEY),
+                Double.toString(lng), Double.toString(lat), driverId.toString(),
+                Long.toString(System.currentTimeMillis()));
         return changed != null && changed > 0;
     }
 
     private void savePosition(Long driverId, double lng, double lat) {
         redis.opsForHash().put(POSITION_KEY, driverId.toString(), lng + "," + lat);
+        redis.opsForZSet().add(HEARTBEAT_KEY, driverId.toString(), System.currentTimeMillis());
     }
 
 }

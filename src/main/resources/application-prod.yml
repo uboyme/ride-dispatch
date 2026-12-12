@@ -21,3 +21,6 @@ springdoc:
 management:
   server:
     port: 8081   # 监控接口用单独的端口
+
+ride-dispatch:
+  order-retention-hours: 24
