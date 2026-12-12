@@ -6,13 +6,26 @@ import { candidatesOf, spotlightOrder, spotText } from '../geo.js'
 // 高德地图渲染：2000 个司机点用"海量点"图层（MassMarks）一次画完，
 // 不能每个司机建一个 Marker，那样会创建 2000 个 DOM 元素，地图会很卡。
 
+// 海量点的图标用位图（PNG）：一开始用的是 SVG，结果海量点一个都没画出来，底图也空白，
+// 控制台在渲染循环里不停报 Uncaught (in promise) null（高德把图标转成 WebGL 纹理时，SVG 很可能解码失败）。
+// 所以用 Canvas 画一个圆，再导出成 PNG。按 2 倍分辨率画，高分屏上不发虚
 function dotIcon(color, r, ring = false) {
+  const scale = 2
   const s = r * 2 + 4
-  const c = s / 2
-  const svg = ring
-    ? `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}"><circle cx="${c}" cy="${c}" r="${r}" fill="#fff" stroke="${color}" stroke-width="2.5"/></svg>`
-    : `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}"><circle cx="${c}" cy="${c}" r="${r}" fill="${color}" stroke="#fff" stroke-width="1.5"/></svg>`
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = s * scale
+  const ctx = canvas.getContext('2d')
+  ctx.scale(scale, scale)
+  ctx.beginPath()
+  ctx.arc(s / 2, s / 2, r, 0, Math.PI * 2)
+  if (ring) {
+    ctx.fillStyle = '#fff'; ctx.fill()
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke()
+  } else {
+    ctx.fillStyle = color; ctx.fill()
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke()
+  }
+  return canvas.toDataURL('image/png')
 }
 
 export async function createAmapRenderer(el, { key, securityCode, center, mapStyle, onSelect }) {
