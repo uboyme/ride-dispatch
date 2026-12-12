@@ -4,7 +4,9 @@
 
 核心难点是**并发下的正确性**：多个订单同时抢同一个司机时，一个司机不能被派两单，一个订单也不能派给两个司机。
 
-> 在线体验：已部署在阿里云 ECS（2 核 2G），地图可视化页面完成后公开地址
+> 在线体验：v1 已部署在阿里云 ECS（2 核 2G），v3 的实时地图部署后公开地址
+
+![实时派单大屏](docs/images/map.png)
 >
 > 开发过程、设计取舍和排查记录：[docs/PROGRESS.md](docs/PROGRESS.md)
 
@@ -24,13 +26,18 @@ UPDATE driver SET status = 已派单 WHERE id = ? AND status = 空闲
 
 订单的每一次状态变化都以"当前状态"和"操作人"为条件更新，比如接单：`WHERE id = ? AND status = 已派单 AND driver_id = 本人`。状态不对或不是本人，更新影响 0 行，接口返回冲突。司机在第 15 秒点接单、同时系统判定超时，也由这条更新决定谁成功，不需要加锁。
 
-**3. 超时改派与兜底取消**
+**3. 超时改派：延迟消息 + 低频扫描兜底**
 
-定时任务每 5 秒扫描一轮：派出去 15 秒没响应的订单退回待派单、换下一个司机；下单 5 分钟仍派不出去的订单由系统取消，不收费。
+派单成功、事务提交后，发一条 15 秒后到期的 RabbitMQ 延迟消息（队列 TTL + 死信）。到期时司机还没接单，就退回待派单、换下一个司机，超时处理误差从定时扫描的平均 2.2 秒降到约 13 毫秒。消息万一丢了，每 30 秒一次的低频扫描兜底；下单 5 分钟仍派不出去的订单由系统取消，不收费。
 
-**4. Redis 与 MySQL 不一致时自动修复**
+**4. Redis 与 MySQL 不一致时两个方向都能自愈**
 
-GEO 里只存空闲司机：上线时加入，被派单或下线时移除。MySQL 事务回滚不了 Redis，两边可能短暂不一致；司机每次上报位置时，只要他在 MySQL 里是空闲，就重新写入 GEO，最多一个上报周期后自动修复。
+GEO 里只存空闲司机：上线时加入，被派单或下线时移除。MySQL 事务回滚不了 Redis，两边可能短暂不一致：
+
+- **GEO 里少了**（司机空闲却不在名单里）：他下次上报位置时发现自己空闲，重新写入 GEO；
+- **GEO 里多了**（司机在忙却还在名单里）：派单时条件更新影响 0 行，当场把他移出 GEO。
+
+忙碌司机的状态缓存在 Redis（事务提交后删除 + 30 秒过期），上报位置时不用每次查 MySQL。缓存只决定"要不要把司机放进名单"，派单仍由 MySQL 裁决，所以短暂不一致只影响效率，不影响正确性。
 
 **5. 用数据验证正确性**
 
@@ -47,6 +54,10 @@ GEO 里只存空闲司机：上线时加入，被派单或下线时移除。MySQ
 **7. 面向 2G 小服务器的容器化部署**
 
 Docker Compose 一条命令拉起应用、MySQL、Redis。应用镜像使用多阶段构建和 Spring Boot 分层 jar；每个容器设内存上限，JVM 按容器上限分配堆内存，MySQL 关闭 performance_schema（实测内存从 466MB 降到 197MB）。三个容器在模拟器运行时峰值合计约 540MB。
+
+**8. 实时派单大屏**
+
+Vue 3 + 高德地图，每 2 秒拉一次地图快照：司机按状态着色，等待派单的订单画出候选范围圈，连线指向最近的 10 位空闲司机（就是派单算法要依次尝试的人），右侧是指标和由前后两次快照对比得出的实时事件。快照每秒最多生成一次、所有观看者共用，开再多页面，数据库压力都一样；司机位置写入合并进位置上报原有的 Lua 脚本，不多一次网络往返。Nginx 托管前端，并反向代理接口和 WebSocket。
 
 ## 压测与优化（v2）
 
@@ -75,6 +86,10 @@ flowchart LR
     DS -->|条件更新锁定司机和订单| M[(MySQL)]
     S --> M
     S -->|空闲司机写入 / 移出| R
+    S -->|提交后发 15 秒延迟消息| MQ[(RabbitMQ)]
+    MQ -->|到期：超时改派| S
+    S -.->|WebSocket 推送新订单| D
+    B[浏览器 · 实时大屏] -->|Nginx| API
 ```
 
 ## 派单流程
@@ -139,10 +154,12 @@ stateDiagram-v2
 |---|---|
 | 语言 / 框架 | Java 21（虚拟线程）、Spring Boot 4 |
 | 数据访问 | MyBatis-Plus |
-| 存储 | MySQL 8.4、Redis 7（GEO） |
+| 存储 | MySQL 8.4、Redis 7（GEO、司机状态缓存） |
+| 消息 / 推送 | RabbitMQ（延迟消息）、WebSocket |
+| 前端 | Vue 3、Vite、Element Plus、ECharts、高德地图 JS API |
 | 接口文档 | springdoc-openapi（Swagger UI） |
 | 监控 | Spring Boot Actuator、Micrometer、Prometheus、Grafana |
-| 部署 | Docker、Docker Compose |
+| 部署 | Docker、Docker Compose、Nginx |
 
 ## 快速开始
 
@@ -151,13 +168,26 @@ stateDiagram-v2
 ```bash
 git clone https://github.com/uboyme/ride-dispatch.git
 cd ride-dispatch
-cp .env.example .env            # 把 DB_PASSWORD 改成自己的密码
+cp .env.example .env            # 改 DB_PASSWORD、MQ_PASSWORD；想看真实地图再填 AMAP_KEY 和 AMAP_SECURITY_CODE
 docker compose up -d --build
 ```
 
-启动后打开 http://localhost:8080/swagger-ui.html 查看和调试接口。第一次启动时会自动建表。
+启动后：
 
-**运行司机模拟器**：用 IDE 打开项目，运行 `src/test/java/.../simulator/DriverSimulator.java` 的 `main` 方法。它会创建 10 个司机并持续下单，跑 2 分钟后打印统计。司机数、时长等可以用 VM 参数调整（如 `-Ddrivers=5000 -Dseconds=210`），压测步骤见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
+- http://localhost ：实时派单大屏。没填高德 Key 时用不带底图的简易画布显示；
+- http://localhost:8080/swagger-ui.html ：查看和调试接口。第一次启动时会自动建表。
+
+高德 Key 在[高德开放平台](https://lbs.amap.com)申请，服务平台选「Web端(JS API)」。开着代理时注意让 `amap.com` 走直连，否则地图校验请求会被断开，底图一片空白。
+
+**只改前端时**不用重建镜像：在 `frontend/` 下新建 `.env.local` 写入 `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE`，然后 `npm install && npm run dev`，打开 http://localhost:5173 ，接口会转发给 8080。
+
+**运行司机模拟器**：用 IDE 打开项目，运行 `src/test/java/.../simulator/DriverSimulator.java` 的 `main` 方法。它会创建 10 个司机并持续下单，跑 2 分钟后打印统计。司机数、时长等可以用 VM 参数调整，压测步骤见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
+
+看大屏推荐这组参数（300 个司机、每秒约 2.6 单、跑 15 分钟，约一半司机在忙）：
+
+```
+-Ddrivers=300 -Dseconds=900 -Dwarmup=30 -Dramp=30 -Dpassengers=1 -DorderIntervalMs=350 -DtripSeconds=60
+```
 
 常用命令：
 
@@ -194,12 +224,16 @@ docker compose down             # 停止（数据保留）；加 -v 会连数据
 src/main/java/com/caojie/ridedispatch
 ├── controller/      接口层
 ├── service/         业务逻辑；DispatchService 负责派单
-├── job/             定时任务：超时改派、重试派单、系统取消
+├── job/             定时任务：超时兜底、重试派单、系统取消
+├── mq/              RabbitMQ 延迟消息：接单超时
+├── push/            WebSocket 推送：新订单、订单收回
+├── map/             实时大屏的地图快照
 ├── entity/ mapper/  数据表实体和 MyBatis-Plus Mapper
 ├── enums/           订单状态、司机状态等枚举
 ├── common/          统一返回、错误码、全局异常处理
 └── config/          配置项、接口文档配置
 src/test/java/.../simulator/   司机模拟器
+frontend/                      实时派单大屏（Vue 3 + 高德地图）和 Nginx 配置
 sql/schema.sql                 建表语句
 docs/PROGRESS.md               迭代记录和设计笔记
 ```
@@ -210,13 +244,12 @@ docs/PROGRESS.md               迭代记录和设计笔记
 
 - [x] **v1 核心流程**：派单、接单、拒单、行程、取消、超时改派、异常体系、模拟器、Docker 部署、云服务器上线
 - [x] **v2 压测与优化**：监控、模拟器压测、定位尾部延迟、GC 实验、位置上报快路径、防重复下单（见上方"压测与优化"）
-- [ ] **v3 可靠性与可视化**：延迟消息替代定时扫描、WebSocket 推送替代轮询、高峰场景压测与 Redis 司机状态、多实例部署、Redis 与 MySQL 对账、地图可视化（Vue 3 + Nginx）
+- [ ] **v3 可靠性与可视化**：延迟消息替代定时扫描、WebSocket 推送替代轮询、高峰场景压测与 Redis 司机状态缓存、实时派单大屏（Vue 3 + 高德地图 + Nginx）已完成；剩部署上线
 - [ ] **v4 AI 助手**：基于 Spring AI 的打车助手
 
 ## 已知限制
 
 - 接口里的 `driverId`、`passengerId` 由请求传入，没有鉴权，计划在 v4 补上
-- 司机端通过轮询获取新订单，真实场景应由服务端推送（v3）
-- 位置上报快路径只覆盖空闲司机，高峰期忙碌司机多时收益下降（v3 用 Redis 存司机状态覆盖）
+- 实时大屏的接口没有鉴权，任何人都能看到司机位置（这里都是模拟数据）；高德安全密钥直接打包进了前端，正式环境应由 Nginx 代理转发时再加上
 
 完整列表见 [docs/PROGRESS.md 的"已知问题"](docs/PROGRESS.md#已知问题)。

@@ -96,7 +96,6 @@ public class DriverService {
             meterRegistry.counter("ride.location.report", "path", "fast").increment();
             return;
         }
-// 后面的缓存路径、慢路径不变
 
         // 缓存路径：Redis 里记着状态，就不用查 MySQL（忙碌司机行程中的上报基本都走这里）
         if (type != null) {
