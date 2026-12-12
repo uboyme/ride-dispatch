@@ -38,6 +38,8 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
     center,
     mapStyle: mapStyle || 'amap://styles/normal',
     viewMode: '2D',
+    // 只显示底色、道路、建筑，不显示医院、商场这些兴趣点，地图更干净，司机的点更突出
+    features: ['bg', 'road', 'building'],
   })
   map.addControl(new AMap.Scale({ position: 'LB', offset: new AMap.Pixel(16, 16) }))
   map.addControl(new AMap.ToolBar({ position: 'RT', offset: new AMap.Pixel(12, 12) }))
@@ -52,7 +54,7 @@ export async function createAmapRenderer(el, { key, securityCode, center, mapSty
   const drivers = new AMap.MassMarks([], {
     zIndex: 120,
     cursor: 'pointer',
-    style: [style(COLORS.available, 4), style(COLORS.dispatched, 5), style(COLORS.inService, 4)],
+    style: [style(COLORS.available, 5), style(COLORS.dispatched, 6), style(COLORS.inService, 4.5)],
   })
   drivers.setMap(map)
 

@@ -56,8 +56,9 @@ const tiles = computed(() => {
   if (!st) return []
   return [
     { label: '在线司机', value: st.online.toLocaleString() },
-    // 进行中订单 = 等待派单 + 司机在路上 + 行程中（每个服务中的司机对应一单）
-    { label: '进行中订单', value: (st.pendingOrders + st.pickupOrders + st.inService).toLocaleString() },
+    // 进行中订单 = 等待派单 + 已派单（每个已派单的司机对应一单）+ 服务中（每个服务中的司机对应一单，
+    // 包括司机在路上和行程中）。不能再加"司机在路上"的订单数，那些订单的司机已经算在服务中里了
+    { label: '进行中订单', value: (st.pendingOrders + st.dispatched + st.inService).toLocaleString() },
     { label: '忙碌比例', value: `${busyPct.value}%` },
     { label: '等待派单', value: st.pendingOrders.toLocaleString() },
   ]
