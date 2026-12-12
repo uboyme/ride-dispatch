@@ -2,17 +2,17 @@
 html, body, #app { margin: 0; height: 100%; overflow: hidden; }
 body {
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-  background: #f5f7fa;
+  background: #f7f7f5;
   color: var(--el-text-color-primary);
 }
 
-/* 状态颜色：白底地图上要足够醒目，所以比常见的"亮色"深一档 */
+/* 状态颜色：和 colors.js 保持一致。颜色越少越安静：只有空闲（绿）和派单相关（蓝、珊瑚红）是彩色 */
 :root {
-  --available: #16a34a;   /* 空闲 */
-  --dispatched: #d97706;  /* 已派单，等司机接单 */
-  --in-service: #2563eb;  /* 服务中 */
-  --pending: #dc2626;     /* 等待派单的乘客 */
-  --pickup: #ea580c;      /* 司机正在去接的乘客 */
+  --available: #1d9e75;
+  --dispatched: #378add;
+  --in-service: #a3a39b;
+  --pending: #d85a30;
+  --pickup: #d85a30;
 }
 
 /* 浮在地图上的卡片：白色半透明 + 阴影，让底图透出来一点 */

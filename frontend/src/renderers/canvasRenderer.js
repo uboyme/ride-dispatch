@@ -59,11 +59,11 @@ export function createCanvasRenderer(el, { center, onSelect }) {
 
   function draw(snapshot, layers) {
     const w = el.clientWidth, h = el.clientHeight
-    ctx.fillStyle = '#f1f5f9'
+    ctx.fillStyle = '#fafaf8'
     ctx.fillRect(0, 0, w, h)
 
     // 网格：视野的十分之一一格
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.15)'
+    ctx.strokeStyle = 'rgba(120, 120, 110, 0.10)'
     ctx.lineWidth = 1
     const step = view.span / 5
     for (let d = -view.span * 2; d <= view.span * 2 + 1e-9; d += step) {
@@ -82,15 +82,15 @@ export function createCanvasRenderer(el, { center, onSelect }) {
       const [ox, oy] = project(spot.lng, spot.lat)
       const [, ry] = project(spot.lng, spot.lat + rangeKm / 111)
       const r = oy - ry
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.05)'
-      ctx.strokeStyle = 'rgba(220, 38, 38, 0.45)'
+      ctx.fillStyle = 'rgba(216, 90, 48, 0.05)'
+      ctx.strokeStyle = 'rgba(216, 90, 48, 0.45)'
       ctx.lineWidth = 1.5
       ctx.setLineDash([8, 6])
       ctx.beginPath(); ctx.arc(ox, oy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke()
       top.forEach((c, i) => {
         const [dx, dy] = project(c.driver.lng, c.driver.lat)
         ctx.setLineDash(i === 0 ? [] : [5, 4])
-        ctx.strokeStyle = i === 0 ? COLORS.available : 'rgba(220, 38, 38, 0.4)'
+        ctx.strokeStyle = i === 0 ? COLORS.available : 'rgba(216, 90, 48, 0.4)'
         ctx.lineWidth = i === 0 ? 3 : 1.2
         ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(dx, dy); ctx.stroke()
       })
@@ -129,7 +129,7 @@ export function createCanvasRenderer(el, { center, onSelect }) {
       const [x, y] = project(o.lng, o.lat)
       if (isPending(o)) {
         // 水波纹的静态版本：外面一圈淡红
-        ctx.fillStyle = 'rgba(220, 38, 38, 0.18)'
+        ctx.fillStyle = 'rgba(216, 90, 48, 0.18)'
         ctx.beginPath(); ctx.arc(x, y, 11, 0, Math.PI * 2); ctx.fill()
       }
       ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2)

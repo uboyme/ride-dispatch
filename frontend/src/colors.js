@@ -2,11 +2,11 @@ import { DriverStatus, OrderStatus } from './api.js'
 
 // 和 style.css 里的变量保持一致；地图图层需要具体的色值
 export const COLORS = {
-  available: '#16a34a',
-  dispatched: '#d97706',
-  inService: '#2563eb',
-  pending: '#dc2626',
-  pickup: '#ea580c',
+  available: '#1d9e75',   // 空闲：绿
+  dispatched: '#378add',  // 已派单、等司机接单：蓝
+  inService: '#a3a39b',   // 服务中：灰（数量最多，用最安静的颜色，不抢眼）
+  pending: '#d85a30',     // 等待派单的乘客：珊瑚红（实心 + 水波纹）
+  pickup: '#d85a30',      // 司机正在去接的乘客：同色空心圆环
 }
 
 export const DRIVER_STATUS_TEXT = { 1: '空闲', 2: '已派单', 3: '服务中' }
