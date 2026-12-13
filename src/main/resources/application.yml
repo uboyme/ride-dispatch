@@ -25,6 +25,20 @@ spring:
           max-retries: 2
           initial-interval: 1s
     connection-timeout: 3s   # RabbitMQ 连不上时最多等 3 秒，不让派单接口一直卡着
+  ai:
+    model:
+      chat: openai          # 只打开聊天
+      embedding: none       # 向量：D10 做 RAG 时再打开
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    openai:
+      api-key: ${DASHSCOPE_API_KEY:}
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      chat:
+        model: qwen-plus
 
 mybatis-plus:
   configuration:
@@ -53,6 +67,8 @@ ride-dispatch:
   order-retention-hours: 0
   # 每小时第 17 分钟清理一次（错开整点，避免和别的定时任务挤在一起）
   order-cleanup-cron: "0 17 * * * *"
+  amap:
+    web-key: ${AMAP_WEB_KEY:}
 
 server:
   tomcat:
@@ -68,3 +84,8 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true            # 记录耗时分布，后面才能算 P99
+
+amap:
+  web-key: ${AMAP_WEB_KEY:}
+  city: 北京
+  timeout: 3s
