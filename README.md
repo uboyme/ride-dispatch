@@ -170,7 +170,7 @@ stateDiagram-v2
 ```bash
 git clone https://github.com/uboyme/ride-dispatch.git
 cd ride-dispatch
-cp .env.example .env            # 改 DB_PASSWORD、MQ_PASSWORD；想看真实地图再填 AMAP_KEY 和 AMAP_SECURITY_CODE
+cp .env.example .env            # 改 DB_PASSWORD、MQ_PASSWORD，填 DASHSCOPE_API_KEY；想看真实地图再填 AMAP_KEY 和 AMAP_SECURITY_CODE
 docker compose up -d --build
 ```
 
@@ -182,6 +182,14 @@ docker compose up -d --build
 高德 Key 在[高德开放平台](https://lbs.amap.com)申请，服务平台选「Web端(JS API)」。开着代理时注意让 `amap.com` 走直连，否则地图校验请求会被断开，底图一片空白。
 
 **只改前端时**不用重建镜像：在 `frontend/` 下新建 `.env.local` 写入 `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE`，然后 `npm install && npm run dev`，打开 http://localhost:5173 ，接口会转发给 8080。
+
+**在 IDEA 里开发、跑测试**：应用跑在本机，MySQL、Redis、RabbitMQ 跑在容器里。`docker-compose.yml` 是给服务器用的，不对外开数据库端口；本地要叠加 `docker-compose.dev.yml`，把这三个端口开在 127.0.0.1 上：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mysql redis rabbitmq
+```
+
+`.env` 只对 docker compose 生效。IDEA 的运行配置要自己填环境变量 `DB_PASSWORD`、`MQ_PASSWORD`、`DASHSCOPE_API_KEY`、`AMAP_WEB_KEY`；测试最好填在 JUnit 的配置模板里（Run → Edit Configurations → Edit configuration templates → JUnit），新建的测试配置会自动带上。要在 IDEA 里启动应用本身时，先 `docker compose stop app` 让出 8080。
 
 **运行司机模拟器**：用 IDE 打开项目，运行 `src/test/java/.../simulator/DriverSimulator.java` 的 `main` 方法。它会创建 10 个司机并持续下单，跑 2 分钟后打印统计。司机数、时长等可以用 VM 参数调整，压测步骤见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
 

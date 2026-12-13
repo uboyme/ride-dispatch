@@ -25,6 +25,20 @@ spring:
           max-retries: 2
           initial-interval: 1s
     connection-timeout: 3s   # RabbitMQ 连不上时最多等 3 秒，不让派单接口一直卡着
+  ai:
+    model:
+      chat: openai          # 只打开聊天
+      embedding: none       # 向量：D10 做 RAG 时再打开
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    openai:
+      api-key: ${DASHSCOPE_API_KEY:}
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      chat:
+        model: qwen-plus
 
 mybatis-plus:
   configuration:
@@ -68,3 +82,9 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true            # 记录耗时分布，后面才能算 P99
+
+# 高德 Web服务（后端调输入提示、地理编码）。Key 只放环境变量，和大屏用的 JS API Key 不是同一个
+amap:
+  web-key: ${AMAP_WEB_KEY:}
+  city: 北京
+  timeout: 3s
