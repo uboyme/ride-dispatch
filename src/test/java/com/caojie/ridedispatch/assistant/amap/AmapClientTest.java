@@ -27,6 +27,7 @@ class AmapClientTest {
             assertThat(p.lat()).isBetween(39.4, 41.1);
         });
     }
+
     @Test
     void geocodeReturnsEmptyForUnknownAddress() {
         // 高德对查不到的地址返回 status=0 + ENGINE_RESPONSE_DATA_ERROR，应当被当作"没找到"

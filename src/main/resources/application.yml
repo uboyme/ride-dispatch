@@ -67,8 +67,6 @@ ride-dispatch:
   order-retention-hours: 0
   # 每小时第 17 分钟清理一次（错开整点，避免和别的定时任务挤在一起）
   order-cleanup-cron: "0 17 * * * *"
-  amap:
-    web-key: ${AMAP_WEB_KEY:}
 
 server:
   tomcat:
@@ -85,6 +83,7 @@ management:
       percentiles-histogram:
         http.server.requests: true            # 记录耗时分布，后面才能算 P99
 
+# 高德 Web服务（后端调输入提示、地理编码）。Key 只放环境变量，和大屏用的 JS API Key 不是同一个
 amap:
   web-key: ${AMAP_WEB_KEY:}
   city: 北京

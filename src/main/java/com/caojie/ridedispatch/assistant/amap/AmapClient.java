@@ -14,17 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
-/*
-*
-* public class AmapClient {
-    构造方法                       // 造 HTTP 客户端
-    public inputTips(...)          // 关键词 → 多个候选
-    public geocode(...)            // ← 新写的：明确地址 → 一个坐标
-    private get(...)               // 公共：发请求 + 检查 status
-    private toPlace(...)           // 公共：拆 "经度,纬度"
-    private text(...)              // 公共：[] 转 ""
-}
-* */
+
 @Component
 public class AmapClient {
 
@@ -100,6 +90,7 @@ public class AmapClient {
         }
         return body;
     }
+
     // 把高德的 "经度,纬度" 拼成 Place；location 不是字符串（比如 []）或为空就返回 empty
     private Optional<Place> toPlace(String name, String district, JsonNode loc) {
         if (!loc.isString() || loc.asString().isBlank()) {
