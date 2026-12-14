@@ -13,6 +13,7 @@ public enum ErrorCode {
     ROUTE_NOT_FOUND(40400, HttpStatus.NOT_FOUND, "接口不存在"),
     DRIVER_NOT_FOUND(40401, HttpStatus.NOT_FOUND, "司机不存在"),
     ORDER_NOT_FOUND(40402, HttpStatus.NOT_FOUND, "订单不存在"),
+    CARD_NOT_FOUND(40403, HttpStatus.NOT_FOUND, "确认卡不存在或已过期，请重新报价"),
     METHOD_NOT_ALLOWED(40500, HttpStatus.METHOD_NOT_ALLOWED, "不支持的请求方法"),
     DRIVER_STATUS_CONFLICT(40901, HttpStatus.CONFLICT, "司机当前状态不允许该操作"),
     ORDER_STATUS_CONFLICT(40902, HttpStatus.CONFLICT, "订单当前状态不允许该操作"),

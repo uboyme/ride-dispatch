@@ -1,0 +1,162 @@
+package com.caojie.ridedispatch.assistant;
+
+import com.caojie.ridedispatch.assistant.amap.Place;
+import com.caojie.ridedispatch.assistant.fare.FareEstimator;
+import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
+import com.caojie.ridedispatch.assistant.intent.Intent;
+import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
+import com.caojie.ridedispatch.assistant.intent.RideIntent;
+import com.caojie.ridedispatch.assistant.place.PlaceResolver;
+import com.caojie.ridedispatch.assistant.place.Resolution.NeedChoice;
+import com.caojie.ridedispatch.assistant.place.Resolution.NotFound;
+import com.caojie.ridedispatch.assistant.place.Resolution.Resolved;
+import com.caojie.ridedispatch.assistant.session.AssistantStore;
+import com.caojie.ridedispatch.assistant.session.ConfirmCard;
+import com.caojie.ridedispatch.assistant.session.Session;
+import com.caojie.ridedispatch.assistant.session.Slot;
+import com.caojie.ridedispatch.common.BizException;
+import com.caojie.ridedispatch.common.ErrorCode;
+import com.caojie.ridedispatch.dto.CreateOrderRequest;
+import com.caojie.ridedispatch.entity.RideOrder;
+import com.caojie.ridedispatch.enums.ServiceType;
+import com.caojie.ridedispatch.service.OrderService;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+// 叫车对话的流程：模型只负责"听懂一句话"，查地点、估价、生成确认卡、下单的顺序全部由这里的代码决定
+@Service
+public class AssistantService {
+
+    private final IntentExtractor intentExtractor;
+    private final PlaceResolver placeResolver;
+    private final FareEstimator fareEstimator;
+    private final NearbyDrivers nearbyDrivers;
+    private final AssistantStore store;
+    private final OrderService orderService;
+
+    public AssistantService(IntentExtractor intentExtractor, PlaceResolver placeResolver,
+                            FareEstimator fareEstimator, NearbyDrivers nearbyDrivers,
+                            AssistantStore store, OrderService orderService) {
+        this.intentExtractor = intentExtractor;
+        this.placeResolver = placeResolver;
+        this.fareEstimator = fareEstimator;
+        this.nearbyDrivers = nearbyDrivers;
+        this.store = store;
+        this.orderService = orderService;
+    }
+
+    // 一步处理的结果：新的会话状态 + 要回给乘客的话（null 表示没什么要问的，继续往下推进）
+    private record Step(Session session, AssistantReply reply) {}
+
+    public AssistantReply chat(long passengerId, String text, Integer choiceIndex) {
+        Session session = store.loadSession(passengerId);
+
+        Step step;
+        if (choiceIndex != null && session.choosingFor() != null) {
+            step = choose(session, choiceIndex);
+        } else if (text == null || text.isBlank()) {
+            step = new Step(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"));
+        } else {
+            step = understand(session, text);
+        }
+        if (step.reply() == null) {
+            step = advance(passengerId, step.session());
+        }
+
+        store.saveSession(passengerId, step.session());
+        return step.reply();
+    }
+
+    // 乘客点了第几个候选
+    private Step choose(Session s, int index) {
+        if (index < 0 || index >= s.choices().size()) {
+            return new Step(s, AssistantReply.choices("请从这几个里选一个：", s.choices()));
+        }
+        Place picked = s.choices().get(index);
+        return new Step(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked), null);
+    }
+
+    // 听懂这句话，把说到的地点逐个确定下来
+    private Step understand(Session s, String text) {
+        RideIntent intent = intentExtractor.extract(text, s.asking());
+
+        if (intent.intent() != Intent.CALL_RIDE) {
+            return new Step(s, AssistantReply.text(notSupportedYet(intent.intent())));
+        }
+        if (intent.departLater()) {
+            // 系统没有预约功能：不识别出来的话会立刻派车，司机到了乘客不在
+            return new Step(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"));
+        }
+        if (intent.from() != null) {
+            Step st = fill(s, Slot.FROM, intent.from());
+            if (st.reply() != null) return st;   // 起点要乘客选或没找到，先处理起点
+            s = st.session();
+        }
+        if (intent.to() != null) {
+            Step st = fill(s, Slot.TO, intent.to());
+            if (st.reply() != null) return st;
+            s = st.session();
+        }
+        return new Step(s, null);
+    }
+
+    // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
+    private Step fill(Session s, Slot slot, String words) {
+        return switch (placeResolver.resolve(words)) {
+            case Resolved r -> new Step(slot == Slot.FROM ? s.withFrom(r.place()) : s.withTo(r.place()), null);
+            case NeedChoice c -> new Step(s.askChoice(slot, c.choices()),
+                    AssistantReply.choices("你说的“" + words + "”是哪一个？", c.choices()));
+            case NotFound n -> new Step(s, AssistantReply.text("没找到“" + words + "”，换个说法试试？"));
+        };
+    }
+
+    // 缺什么问什么；起点终点都有了就生成确认卡
+    private Step advance(long passengerId, Session s) {
+        if (s.from() == null) {
+            return new Step(s.asking(Slot.FROM), AssistantReply.text("从哪里出发？"));
+        }
+        if (s.to() == null) {
+            return new Step(s.asking(Slot.TO), AssistantReply.text("要去哪里？"));
+        }
+        ConfirmCard card = buildCard(passengerId, s);
+        store.saveCard(card);
+        return new Step(s.withCard(card.id()), AssistantReply.card("确认一下行程：", card));
+    }
+
+    private ConfirmCard buildCard(long passengerId, Session s) {
+        ServiceType type = ServiceType.EXPRESS;   // D2 先只做快车
+        FareEstimator.Estimate est = fareEstimator.estimate(s.from(), s.to(), type);
+        NearbyDrivers.Supply supply = nearbyDrivers.around(s.from(), type);
+        return new ConfirmCard(UUID.randomUUID().toString(), passengerId, s.from(), s.to(), type,
+                est.km(), est.fee(), supply.count(), supply.nearestMeters(),
+                Instant.now().plus(AssistantStore.CARD_TTL));
+    }
+
+    // 乘客点了确认：用卡里存好的数据下单，不再经过模型
+    public RideOrder confirm(long passengerId, String cardId) {
+        ConfirmCard card = store.loadCard(cardId)
+                // 别人的卡当作不存在：不告诉对方"这张卡存在，只是不属于你"
+                .filter(c -> c.passengerId() == passengerId)
+                .orElseThrow(() -> new BizException(ErrorCode.CARD_NOT_FOUND));
+
+        CreateOrderRequest req = new CreateOrderRequest(passengerId, card.serviceType(),
+                BigDecimal.valueOf(card.from().lng()), BigDecimal.valueOf(card.from().lat()), card.from().name(),
+                BigDecimal.valueOf(card.to().lng()), BigDecimal.valueOf(card.to().lat()), card.to().name());
+        RideOrder order = orderService.create(req, card.fee());
+
+        store.clearSession(passengerId);   // 行程开始，下一次对话从头来
+        return order;
+    }
+
+    private static String notSupportedYet(Intent intent) {
+        return switch (intent) {
+            case ASK_RULE -> "规则问答还在建设中，很快就能回答你。";
+            case ASK_PROGRESS, CANCEL -> "查进度和取消订单还在建设中，请先在订单页操作。";
+            case OTHER -> "我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。";
+            case CALL_RIDE -> throw new IllegalStateException("叫车不该走到这里");
+        };
+    }
+}
