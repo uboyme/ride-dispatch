@@ -129,6 +129,7 @@ public class AssistantService {
         }
         return new Step(s, null);
     }
+
     // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
     private Step fill(Session s, Slot slot, String words, ChatProgress progress) {
         progress.stage("正在查找“" + words + "”……");
@@ -154,7 +155,7 @@ public class AssistantService {
     }
 
     // 附近没车时，下单前就说清楚：范围多大、等不到会怎样、等的时候能不能反悔。
-// 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 calcCancelFee
+    // 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 calcCancelFee
     static String cardText(ConfirmCard card, RideDispatchProperties p) {
         if (card.nearbyCount() > 0) {
             return "确认一下行程：";
@@ -180,6 +181,11 @@ public class AssistantService {
 
     // 乘客点了确认：用卡里存好的数据下单，不再经过模型
     public RideOrder confirm(long passengerId, String cardId) {
+        // 只认会话里最新的那张卡：乘客改过终点后会生成新卡，旧卡在 Redis 里还没过期，
+        // 不拦的话点旧卡就会按旧终点下单
+        if (!cardId.equals(store.loadSession(passengerId).cardId())) {
+            throw new BizException(ErrorCode.CARD_NOT_FOUND);
+        }
         ConfirmCard card = store.loadCard(cardId)
                 // 别人的卡当作不存在：不告诉对方"这张卡存在，只是不属于你"
                 .filter(c -> c.passengerId() == passengerId)

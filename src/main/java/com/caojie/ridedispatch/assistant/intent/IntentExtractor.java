@@ -1,7 +1,6 @@
 package com.caojie.ridedispatch.assistant.intent;
 
 import com.caojie.ridedispatch.assistant.session.Session;
-import com.caojie.ridedispatch.assistant.session.Slot;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Component;
 
@@ -9,10 +8,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class IntentExtractor {
 
-
     // 提示词的版本号：以后改提示词就升版本，D4 的 trace 和评测会记下是哪个版本，
     // 才能回答"准确率变化是不是改提示词带来的"
-    public static final String PROMPT_VERSION = "intent-v3";   // ← 改了提示词，版本号跟着升
+    // v1：只看一句话；v2：加"助手刚问的问题"；v3：完整对话状态（候选、已定地点）+ 原话边界
+    public static final String PROMPT_VERSION = "intent-v3";
 
     private static final String SYSTEM_PROMPT = """
         你是网约车平台的叫车助手，只负责理解乘客这一句话，不负责回答。

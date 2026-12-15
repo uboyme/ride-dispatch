@@ -36,3 +36,6 @@ build/
 
 # 本地构建日志
 build.log
+
+# 本地用 curl 调流式接口时的请求体
+req.json
