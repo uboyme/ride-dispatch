@@ -63,7 +63,6 @@ public class MaintenanceJob {
         return removed
         """, Long.class);
 
-
     // 心跳超时：找出最后上报时间早于"现在 - 超时"的司机，逐个处理
     @Scheduled(fixedDelayString = "${ride-dispatch.heartbeat-check-interval-ms:60000}")
     public void offlineLostDrivers() {
@@ -103,7 +102,7 @@ public class MaintenanceJob {
     }
 
     // 对账：每 10 分钟把 GEO 和心跳记录对一遍，移除"在 GEO 里却从来没有心跳"的孤儿司机
-// （数据重置、老版本遗留）。这类司机心跳下线扫不到、派单惰性清理也要等有订单才会碰到
+    // （数据重置、老版本遗留）。这类司机心跳下线扫不到、派单惰性清理也要等有订单才会碰到
     @Scheduled(fixedDelayString = "${ride-dispatch.geo-reconcile-interval-ms:600000}",
             initialDelayString = "${ride-dispatch.geo-reconcile-initial-delay-ms:60000}")
     public void reconcileGeo() {
@@ -131,7 +130,10 @@ public class MaintenanceJob {
             }
         }
     }
-    //Java 是怎么把参数传给 Lua 的
+
+    // Java 怎么把参数传给 Lua：execute(脚本, key 列表, 其余参数...)。
+    // key 列表依次成为 Lua 里的 KEYS[1]、KEYS[2]；后面的可变参数依次成为 ARGV[1]、ARGV[2]……，一律按字符串传入。
+    // 所以这里一批 500 个司机 ID 就是 ARGV[1]～ARGV[500]，脚本里用 ipairs(ARGV) 逐个取
     private long removeIfNoHeartbeat(String geoKey, List<String> ids) {
         Long n = redis.execute(REMOVE_IF_NO_HEARTBEAT, List.of(geoKey, DriverService.HEARTBEAT_KEY), ids.toArray());
         return n == null ? 0 : n;
