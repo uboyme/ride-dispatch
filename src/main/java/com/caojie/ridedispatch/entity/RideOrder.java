@@ -17,6 +17,7 @@ public class RideOrder {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long passengerId;
+    private String requestId;   // 幂等键，见 OrderService.create
     private Long driverId;
     private ServiceType serviceType;
     private OrderStatus status;

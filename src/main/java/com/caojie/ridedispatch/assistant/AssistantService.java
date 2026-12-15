@@ -181,6 +181,13 @@ public class AssistantService {
 
     // 乘客点了确认：用卡里存好的数据下单，不再经过模型
     public RideOrder confirm(long passengerId, String cardId) {
+        // 幂等：这张卡已经下过单（连点、超时重试），直接返回那一单。必须放在所有检查之前：
+        // 第一次确认后会话已经清空、卡也可能过期了，后面的检查都会把重试挡掉
+        RideOrder existing = orderService.findByRequestId(passengerId, cardId);
+        if (existing != null) {
+            return existing;
+        }
+
         // 只认会话里最新的那张卡：乘客改过终点后会生成新卡，旧卡在 Redis 里还没过期，
         // 不拦的话点旧卡就会按旧终点下单
         if (!cardId.equals(store.loadSession(passengerId).cardId())) {
@@ -194,7 +201,7 @@ public class AssistantService {
         CreateOrderRequest req = new CreateOrderRequest(passengerId, card.serviceType(),
                 BigDecimal.valueOf(card.from().lng()), BigDecimal.valueOf(card.from().lat()), card.from().name(),
                 BigDecimal.valueOf(card.to().lng()), BigDecimal.valueOf(card.to().lat()), card.to().name());
-        RideOrder order = orderService.create(req, card.fee());
+        RideOrder order = orderService.create(req, card.fee(), cardId);
 
         store.clearSession(passengerId);   // 行程开始，下一次对话从头来
         return order;
