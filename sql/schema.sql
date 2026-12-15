@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS ride_order (
   KEY idx_driver (driver_id),
   KEY idx_status_created (status, created_at),
   UNIQUE KEY uk_ongoing_passenger (ongoing_passenger_id),
-  UNIQUE KEY uk_passenger_request (passenger_id, request_id),
+  UNIQUE KEY uk_passenger_request (passenger_id, request_id)
 ) COMMENT '订单表';
 
 CREATE TABLE IF NOT EXISTS order_reject (

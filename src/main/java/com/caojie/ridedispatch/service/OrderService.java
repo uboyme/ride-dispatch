@@ -49,7 +49,8 @@ public class OrderService {
         boolean hasOngoing = orderMapper.exists(new LambdaQueryWrapper<RideOrder>()
                 .eq(RideOrder::getPassengerId, req.passengerId())
                 .notIn(RideOrder::getStatus, OrderStatus.COMPLETED, OrderStatus.CANCELLED));
-        if (hasOngoing) throw new BizException(ErrorCode.PASSENGER_HAS_ONGOING_ORDER);
+        // 不能直接报错：同一个请求并发提交时，别的线程可能刚刚插入成功，查到的"进行中订单"就是自己这个请求的
+        if (hasOngoing) return existingOrThrow(req.passengerId(), requestId);
 
         RideOrder order = new RideOrder();
         order.setPassengerId(req.passengerId());
