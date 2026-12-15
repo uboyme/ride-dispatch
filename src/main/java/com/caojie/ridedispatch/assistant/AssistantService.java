@@ -54,7 +54,12 @@ public class AssistantService {
     // 一步处理的结果：新的会话状态 + 要回给乘客的话（null 表示没什么要问的，继续往下推进）
     private record Step(Session session, AssistantReply reply) {}
 
+    // 原来的方法保留，给普通接口和测试用
     public AssistantReply chat(long passengerId, String text, Integer choiceIndex) {
+        return chat(passengerId, text, choiceIndex, ChatProgress.NONE);
+    }
+
+    public AssistantReply chat(long passengerId, String text, Integer choiceIndex, ChatProgress progress) {
         Session session = store.loadSession(passengerId);
 
         Step step;
@@ -65,13 +70,13 @@ public class AssistantService {
                     ? new Step(session, AssistantReply.choices("请从这几个里选一个：", session.choices()))
                     : new Step(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"));
         } else {
-            step = understand(session, text);
+            step = understand(session, text, progress);
         }
         if (step.reply() == null) {
-            step = resumePendingTo(step.session());
+            step = resumePendingTo(step.session(), progress);
         }
         if (step.reply() == null) {
-            step = advance(passengerId, step.session());
+            step = advance(passengerId, step.session(), progress);
         }
 
         store.saveSession(passengerId, step.session());
@@ -79,11 +84,11 @@ public class AssistantService {
     }
 
     // 第一句里提到的终点，起点定了之后接着处理，不再问乘客一遍
-    private Step resumePendingTo(Session s) {
+    private Step resumePendingTo(Session s, ChatProgress progress) {
         if (s.to() != null || s.pendingTo() == null) {
             return new Step(s, null);
         }
-        return fill(s.forgetPendingTo(), Slot.TO, s.pendingTo());
+        return fill(s.forgetPendingTo(), Slot.TO, s.pendingTo(), progress);
     }
 
     // 乘客点了第几个候选
@@ -95,7 +100,8 @@ public class AssistantService {
         return new Step(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked), null);
     }
 
-    private Step understand(Session s, String text) {
+    private Step understand(Session s, String text, ChatProgress progress) {
+        progress.stage("正在理解你的话……");
         RideIntent intent = intentExtractor.extract(text, s);
 
         // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
@@ -109,7 +115,7 @@ public class AssistantService {
             return new Step(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"));
         }
         if (intent.from() != null) {
-            Step st = fill(s, Slot.FROM, intent.from());
+            Step st = fill(s, Slot.FROM, intent.from(), progress);
             if (st.reply() != null) {
                 // 起点还要问，先把这句里的终点记下来，起点定了再接着处理
                 return intent.to() == null ? st : new Step(st.session().rememberTo(intent.to()), st.reply());
@@ -117,14 +123,15 @@ public class AssistantService {
             s = st.session();
         }
         if (intent.to() != null) {
-            Step st = fill(s, Slot.TO, intent.to());
+            Step st = fill(s, Slot.TO, intent.to(), progress);
             if (st.reply() != null) return st;
             s = st.session();
         }
         return new Step(s, null);
     }
     // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
-    private Step fill(Session s, Slot slot, String words) {
+    private Step fill(Session s, Slot slot, String words, ChatProgress progress) {
+        progress.stage("正在查找“" + words + "”……");
         return switch (placeResolver.resolve(words)) {
             case Resolved r -> new Step(slot == Slot.FROM ? s.withFrom(r.place()) : s.withTo(r.place()), null);
             case NeedChoice c -> new Step(s.askChoice(slot, c.choices()),
@@ -134,7 +141,7 @@ public class AssistantService {
     }
 
     // 缺什么问什么；起点终点都有了就生成确认卡
-    private Step advance(long passengerId, Session s) {
+    private Step advance(long passengerId, Session s, ChatProgress progress) {
         if (s.from() == null) {
             return new Step(s.asking(Slot.FROM), AssistantReply.text("从哪里出发？"));
         }
