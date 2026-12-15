@@ -32,9 +32,14 @@ public class OrderService {
     private final RideDispatchProperties properties;
     private final ApplicationEventPublisher eventPublisher;
 
+    // 普通下单接口：暂时没有预估价（以后把计价挪到这一层统一算）
+    public RideOrder create(CreateOrderRequest req) {
+        return create(req, null);
+    }
+
     // 乘客下单：创建订单，然后立刻派单
     // 不加事务：订单先落库，派单失败时订单停在待派单，由定时任务重试
-    public RideOrder create(CreateOrderRequest req) {
+    public RideOrder create(CreateOrderRequest req, BigDecimal estimatedFee) {
         // 先查再插：这个乘客有没有还没结束的订单
         boolean hasOngoing = orderMapper.exists(new LambdaQueryWrapper<RideOrder>()
                 .eq(RideOrder::getPassengerId, req.passengerId())
@@ -50,6 +55,7 @@ public class OrderService {
         order.setEndLng(req.endLng());
         order.setEndLat(req.endLat());
         order.setEndAddress(req.endAddress());
+        order.setEstimatedFee(estimatedFee);
         order.setStatus(OrderStatus.PENDING_DISPATCH);
         try {
             orderMapper.insert(order);

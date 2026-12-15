@@ -13,6 +13,7 @@ public enum ErrorCode {
     ROUTE_NOT_FOUND(40400, HttpStatus.NOT_FOUND, "接口不存在"),
     DRIVER_NOT_FOUND(40401, HttpStatus.NOT_FOUND, "司机不存在"),
     ORDER_NOT_FOUND(40402, HttpStatus.NOT_FOUND, "订单不存在"),
+    CARD_NOT_FOUND(40403, HttpStatus.NOT_FOUND, "确认卡不存在或已过期，请重新报价"),
     METHOD_NOT_ALLOWED(40500, HttpStatus.METHOD_NOT_ALLOWED, "不支持的请求方法"),
     DRIVER_STATUS_CONFLICT(40901, HttpStatus.CONFLICT, "司机当前状态不允许该操作"),
     ORDER_STATUS_CONFLICT(40902, HttpStatus.CONFLICT, "订单当前状态不允许该操作"),
@@ -21,6 +22,7 @@ public enum ErrorCode {
     PASSENGER_HAS_ONGOING_ORDER(40905, HttpStatus.CONFLICT, "你还有进行中的订单"),
     UNSUPPORTED_MEDIA_TYPE(41500, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "请求体必须是 JSON 格式"),
     MAP_SERVICE_UNAVAILABLE(50301, HttpStatus.SERVICE_UNAVAILABLE, "地图服务暂时不可用"),
+    ASSISTANT_BUSY(50302, HttpStatus.SERVICE_UNAVAILABLE, "叫车助手有点忙，请稍后再试"),
 
     SYSTEM_ERROR(50000, HttpStatus.INTERNAL_SERVER_ERROR, "系统繁忙，请稍后重试");
 

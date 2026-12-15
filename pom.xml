@@ -97,6 +97,13 @@
 
 	<dependencyManagement>
 		<dependencies>
+			<!-- Spring AI 经 openai-java-core 带进来 swagger-annotations 2.2.31，按"路径最短优先"压过了
+                 springdoc（swagger-core 3.0.0）要的 3.0.0，打开 Swagger 时报 NoSuchMethodError。这里锁定版本 -->
+			<dependency>
+				<groupId>io.swagger.core.v3</groupId>
+				<artifactId>swagger-annotations</artifactId>
+				<version>3.0.0</version>
+			</dependency>
 			<dependency>
 				<groupId>org.springframework.ai</groupId>
 				<artifactId>spring-ai-bom</artifactId>

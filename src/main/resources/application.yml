@@ -88,3 +88,11 @@ amap:
   web-key: ${AMAP_WEB_KEY:}
   city: 北京
   timeout: 3s
+
+# 预估价参数（简化版：直线距离 × 绕路系数，不含时长费和高峰溢价）
+fare:
+  base-fare: "13.00"
+  base-km: 3
+  per-km: "2.30"
+  detour-factor: 1.4
+  premium-multiplier: "1.5"
