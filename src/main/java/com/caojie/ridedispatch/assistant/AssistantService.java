@@ -58,9 +58,14 @@ public class AssistantService {
         if (choiceIndex != null && session.choosingFor() != null) {
             step = choose(session, choiceIndex);
         } else if (text == null || text.isBlank()) {
-            step = new Step(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"));
+            step = session.choosingFor() != null
+                    ? new Step(session, AssistantReply.choices("请从这几个里选一个：", session.choices()))
+                    : new Step(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"));
         } else {
             step = understand(session, text);
+        }
+        if (step.reply() == null) {
+            step = resumePendingTo(step.session());
         }
         if (step.reply() == null) {
             step = advance(passengerId, step.session());
@@ -68,6 +73,14 @@ public class AssistantService {
 
         store.saveSession(passengerId, step.session());
         return step.reply();
+    }
+
+    // 第一句里提到的终点，起点定了之后接着处理，不再问乘客一遍
+    private Step resumePendingTo(Session s) {
+        if (s.to() != null || s.pendingTo() == null) {
+            return new Step(s, null);
+        }
+        return fill(s.forgetPendingTo(), Slot.TO, s.pendingTo());
     }
 
     // 乘客点了第几个候选
@@ -79,20 +92,25 @@ public class AssistantService {
         return new Step(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked), null);
     }
 
-    // 听懂这句话，把说到的地点逐个确定下来
     private Step understand(Session s, String text) {
-        RideIntent intent = intentExtractor.extract(text, s.asking());
+        RideIntent intent = intentExtractor.extract(text, s);
 
+        // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
+        if (s.choosingFor() != null && intent.choice() != null) {
+            return choose(s, intent.choice());
+        }
         if (intent.intent() != Intent.CALL_RIDE) {
             return new Step(s, AssistantReply.text(notSupportedYet(intent.intent())));
         }
         if (intent.departLater()) {
-            // 系统没有预约功能：不识别出来的话会立刻派车，司机到了乘客不在
             return new Step(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"));
         }
         if (intent.from() != null) {
             Step st = fill(s, Slot.FROM, intent.from());
-            if (st.reply() != null) return st;   // 起点要乘客选或没找到，先处理起点
+            if (st.reply() != null) {
+                // 起点还要问，先把这句里的终点记下来，起点定了再接着处理
+                return intent.to() == null ? st : new Step(st.session().rememberTo(intent.to()), st.reply());
+            }
             s = st.session();
         }
         if (intent.to() != null) {
@@ -102,7 +120,6 @@ public class AssistantService {
         }
         return new Step(s, null);
     }
-
     // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
     private Step fill(Session s, Slot slot, String words) {
         return switch (placeResolver.resolve(words)) {

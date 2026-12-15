@@ -14,5 +14,8 @@ public record RideIntent(
         String to,
 
         @JsonPropertyDescription("乘客是否要以后才出发，比如\"明天早上8点\"；现在走或没提时间就是 false")
-        boolean departLater
+        boolean departLater,
+
+        @JsonPropertyDescription("乘客从候选里选了第几个（从 0 开始）；没在选候选、或者对不上任何一个就是 null")
+        Integer choice
 ) {}
