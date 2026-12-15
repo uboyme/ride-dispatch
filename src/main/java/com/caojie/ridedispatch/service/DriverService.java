@@ -105,9 +105,11 @@ public class DriverService {
         if (rows == 0) throw new BizException(ErrorCode.DRIVER_STATUS_CONFLICT, "当前状态不能上线");
         eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
 
+        // 先记位置和心跳，再进 GEO：对账任务把"在 GEO 里却没有心跳记录"的司机当作孤儿移除，
+        // 所以必须保证任何时刻在 GEO 里的正常司机都已经有心跳
+        savePosition(driverId, lng, lat);
         redis.opsForGeo().add(properties.geoKey(driver.getServiceType()),
                 new Point(lng, lat), driverId.toString());
-        savePosition(driverId, lng, lat);
         serviceTypeCache.put(driverId, driver.getServiceType());   // 上线时顺便记住，之后的上报直接走快路径
     }
     // 上报位置：快路径只发一条 Redis 命令；判断不了时走慢路径，按 v1 原逻辑查 MySQL
