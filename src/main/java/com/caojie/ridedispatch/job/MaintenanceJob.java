@@ -5,17 +5,23 @@ import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.entity.OrderReject;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.OrderStatus;
+import com.caojie.ridedispatch.enums.ServiceType;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
 import com.caojie.ridedispatch.service.DriverService;
 import com.caojie.ridedispatch.service.LostDriverService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -31,12 +37,32 @@ public class MaintenanceJob {
     // 一次最多删 20 批（2 万行），剩下的下次再删：
     // 定时任务默认只有一个线程，删太久会挡住派单重试这些别的任务
     private static final int MAX_BATCHES_PER_RUN = 20;
+    // 每批检查多少个：一次脚本执行 500 次 ZSCORE，耗时在毫秒以内，不会长时间占住 Redis
+    private static final int RECONCILE_BATCH = 500;
 
     private final StringRedisTemplate redis;
     private final LostDriverService lostDriverService;
     private final RideOrderMapper orderMapper;
     private final OrderRejectMapper rejectMapper;
     private final RideDispatchProperties properties;
+
+    /*
+     * 对账：GEO 里有、心跳记录里没有的司机，从 GEO 移除。
+     *   KEYS[1] = GEO key（底层是 ZSet），KEYS[2] = 心跳 ZSet
+     *   ARGV    = 这一批司机 ID
+     * 检查和移除放在同一个脚本里：Redis 执行脚本时不插入别的命令，
+     * 不会出现"刚查完没心跳，司机就上线了，又被删掉"的情况
+     */
+    private static final RedisScript<Long> REMOVE_IF_NO_HEARTBEAT = RedisScript.of("""
+        local removed = 0
+        for _, id in ipairs(ARGV) do
+          if not redis.call('ZSCORE', KEYS[2], id) then
+            removed = removed + redis.call('ZREM', KEYS[1], id)
+          end
+        end
+        return removed
+        """, Long.class);
+
 
     // 心跳超时：找出最后上报时间早于"现在 - 超时"的司机，逐个处理
     @Scheduled(fixedDelayString = "${ride-dispatch.heartbeat-check-interval-ms:60000}")
@@ -74,5 +100,40 @@ public class MaintenanceJob {
             Thread.sleep(100);   // 批与批之间歇一下，把数据库让给正常请求
         }
         if (total > 0) log.info("清理已结束订单 {} 条（{} 小时以前）", total, properties.orderRetentionHours());
+    }
+
+    // 对账：每 10 分钟把 GEO 和心跳记录对一遍，移除"在 GEO 里却从来没有心跳"的孤儿司机
+// （数据重置、老版本遗留）。这类司机心跳下线扫不到、派单惰性清理也要等有订单才会碰到
+    @Scheduled(fixedDelayString = "${ride-dispatch.geo-reconcile-interval-ms:600000}",
+            initialDelayString = "${ride-dispatch.geo-reconcile-initial-delay-ms:60000}")
+    public void reconcileGeo() {
+        for (ServiceType type : ServiceType.values()) {
+            String geoKey = properties.geoKey(type);
+            long removed = 0;
+            // ZSCAN 分批遍历，不用 ZRANGE 一次取全部：成员很多时，一条大命令会让单线程的 Redis 卡住
+            try (Cursor<ZSetOperations.TypedTuple<String>> cursor = redis.opsForZSet()
+                    .scan(geoKey, ScanOptions.scanOptions().count(RECONCILE_BATCH).build())) {
+                List<String> batch = new ArrayList<>(RECONCILE_BATCH);
+                while (cursor.hasNext()) {
+                    batch.add(cursor.next().getValue());
+                    if (batch.size() == RECONCILE_BATCH) {
+                        removed += removeIfNoHeartbeat(geoKey, batch);
+                        batch.clear();
+                    }
+                }
+                if (!batch.isEmpty()) {
+                    removed += removeIfNoHeartbeat(geoKey, batch);
+                }
+            }
+            if (removed > 0) {
+                // 正常运行时应该是 0；出现了说明有数据不一致，值得看一眼是怎么来的
+                log.warn("对账：从 {} 移出 {} 个没有心跳记录的司机", geoKey, removed);
+            }
+        }
+    }
+    //Java 是怎么把参数传给 Lua 的
+    private long removeIfNoHeartbeat(String geoKey, List<String> ids) {
+        Long n = redis.execute(REMOVE_IF_NO_HEARTBEAT, List.of(geoKey, DriverService.HEARTBEAT_KEY), ids.toArray());
+        return n == null ? 0 : n;
     }
 }
