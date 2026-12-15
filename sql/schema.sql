@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS driver (
 CREATE TABLE IF NOT EXISTS ride_order (
   id            BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '订单ID',
   passenger_id  BIGINT        NOT NULL COMMENT '乘客ID',
+  request_id    VARCHAR(64)   NULL COMMENT '幂等键：同一乘客的同一个请求重复提交只生成一单（叫车助手用确认卡 id）',
   driver_id     BIGINT        NULL COMMENT '司机ID，派单后才有',
   service_type  TINYINT       NOT NULL COMMENT '1快车 2专车',
   status        TINYINT       NOT NULL DEFAULT 10 COMMENT '10待派单 20已派单 30已接单 40接驾中 50司机已到达 60行程中 70已完成 80已取消',
@@ -47,7 +48,8 @@ CREATE TABLE IF NOT EXISTS ride_order (
   KEY idx_passenger (passenger_id),
   KEY idx_driver (driver_id),
   KEY idx_status_created (status, created_at),
-  UNIQUE KEY uk_ongoing_passenger (ongoing_passenger_id)
+  UNIQUE KEY uk_ongoing_passenger (ongoing_passenger_id),
+  UNIQUE KEY uk_passenger_request (passenger_id, request_id)
 ) COMMENT '订单表';
 
 CREATE TABLE IF NOT EXISTS order_reject (
