@@ -16,6 +16,7 @@ import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.assistant.session.Slot;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
+import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.dto.CreateOrderRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.ServiceType;
@@ -36,16 +37,18 @@ public class AssistantService {
     private final NearbyDrivers nearbyDrivers;
     private final AssistantStore store;
     private final OrderService orderService;
+    private final RideDispatchProperties properties;
 
     public AssistantService(IntentExtractor intentExtractor, PlaceResolver placeResolver,
                             FareEstimator fareEstimator, NearbyDrivers nearbyDrivers,
-                            AssistantStore store, OrderService orderService) {
+                            AssistantStore store, OrderService orderService, RideDispatchProperties properties) {
         this.intentExtractor = intentExtractor;
         this.placeResolver = placeResolver;
         this.fareEstimator = fareEstimator;
         this.nearbyDrivers = nearbyDrivers;
         this.store = store;
         this.orderService = orderService;
+        this.properties = properties;
     }
 
     // 一步处理的结果：新的会话状态 + 要回给乘客的话（null 表示没什么要问的，继续往下推进）
@@ -140,7 +143,23 @@ public class AssistantService {
         }
         ConfirmCard card = buildCard(passengerId, s);
         store.saveCard(card);
-        return new Step(s.withCard(card.id()), AssistantReply.card("确认一下行程：", card));
+        return new Step(s.withCard(card.id()), AssistantReply.card(cardText(card, properties), card));
+    }
+
+    // 附近没车时，下单前就说清楚：范围多大、等不到会怎样、等的时候能不能反悔。
+// 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 calcCancelFee
+    static String cardText(ConfirmCard card, RideDispatchProperties p) {
+        if (card.nearbyCount() > 0) {
+            return "确认一下行程：";
+        }
+        return "附近 " + plain(p.dispatchRadiusKm()) + " 公里内暂时没有空闲司机，下单后可能要等一会儿。"
+                + "等待中随时可以取消，不收费；" + p.dispatchGiveUpMinutes() + " 分钟内还派不出去，"
+                + "订单会自动取消，同样不收费。确认一下行程：";
+    }
+
+    // 3.0 → "3"，2.5 → "2.5"：给乘客看的数字不要带多余的 .0
+    private static String plain(double v) {
+        return BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
     }
 
     private ConfirmCard buildCard(long passengerId, Session s) {
