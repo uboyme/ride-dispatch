@@ -60,3 +60,30 @@ CREATE TABLE IF NOT EXISTS order_reject (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uk_order_driver (order_id, driver_id)
 ) COMMENT '拒单记录表';
+
+CREATE TABLE IF NOT EXISTS assistant_trace (
+                                               id                BIGINT PRIMARY KEY AUTO_INCREMENT,
+                                               session_id        VARCHAR(36)   NULL COMMENT '线上：一次叫车对话（从第一句到下单或放弃）；评测：一次评测运行',
+    passenger_id      BIGINT        NOT NULL,
+    source            VARCHAR(8)    NOT NULL COMMENT 'ONLINE 线上 / EVAL 评测',
+    user_text         VARCHAR(200)  NULL COMMENT '乘客原话；点候选按钮时为空',
+    choice_index      INT           NULL COMMENT '点了第几个候选',
+    prompt_version    VARCHAR(32)   NULL COMMENT '提示词版本；这一轮没调模型时为空',
+    model_input       VARCHAR(2000) NULL COMMENT '实际发给模型的内容（对话状态 + 原话，不含固定的系统提示词）',
+    model_output      VARCHAR(500)  NULL COMMENT '模型输出的意图（JSON）',
+    outcome           VARCHAR(16)   NULL COMMENT '代码的决定：CARD/NEED_CHOICE/ASK_FROM/ASK_TO/NOT_FOUND/NOT_SUPPORTED/DEPART_LATER/REPROMPT/ERROR；评测只测理解，为空',
+    card_id           VARCHAR(36)   NULL COMMENT '这一轮生成的确认卡 id，等于订单的 request_id，用来串到订单',
+    reply_text        VARCHAR(500)  NULL COMMENT '回给乘客的话',
+    model_ms          INT           NULL COMMENT '调模型耗时',
+    map_ms            INT           NULL COMMENT '查高德耗时（一轮可能查起点、终点两次，累加）；没查为空',
+    total_ms          INT           NOT NULL COMMENT '整轮耗时',
+    prompt_tokens     INT           NULL,
+    completion_tokens INT           NULL,
+    error_code        INT           NULL COMMENT '出错时的错误码',
+    eval_case         VARCHAR(32)   NULL COMMENT '评测用例编号',
+    eval_pass         TINYINT(1)    NULL COMMENT '评测是否通过',
+    created_at        DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    KEY idx_session (session_id),
+    KEY idx_passenger_time (passenger_id, created_at),
+    KEY idx_created (created_at)
+    ) COMMENT '叫车助手每一轮对话的记录（30 天后删除）';

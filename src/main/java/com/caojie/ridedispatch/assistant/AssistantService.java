@@ -7,6 +7,7 @@ import com.caojie.ridedispatch.assistant.intent.Intent;
 import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.assistant.intent.RideIntent;
 import com.caojie.ridedispatch.assistant.place.PlaceResolver;
+import com.caojie.ridedispatch.assistant.place.Resolution;
 import com.caojie.ridedispatch.assistant.place.Resolution.NeedChoice;
 import com.caojie.ridedispatch.assistant.place.Resolution.NotFound;
 import com.caojie.ridedispatch.assistant.place.Resolution.Resolved;
@@ -14,6 +15,9 @@ import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.ConfirmCard;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.assistant.session.Slot;
+import com.caojie.ridedispatch.assistant.trace.TraceOutcome;
+import com.caojie.ridedispatch.assistant.trace.TraceRecorder;
+import com.caojie.ridedispatch.assistant.trace.TurnTrace;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
@@ -38,10 +42,11 @@ public class AssistantService {
     private final AssistantStore store;
     private final OrderService orderService;
     private final RideDispatchProperties properties;
+    private final TraceRecorder traceRecorder;
 
     public AssistantService(IntentExtractor intentExtractor, PlaceResolver placeResolver,
                             FareEstimator fareEstimator, NearbyDrivers nearbyDrivers,
-                            AssistantStore store, OrderService orderService, RideDispatchProperties properties) {
+                            AssistantStore store, OrderService orderService, RideDispatchProperties properties,TraceRecorder traceRecorder) {
         this.intentExtractor = intentExtractor;
         this.placeResolver = placeResolver;
         this.fareEstimator = fareEstimator;
@@ -49,109 +54,142 @@ public class AssistantService {
         this.store = store;
         this.orderService = orderService;
         this.properties = properties;
+        this.traceRecorder = traceRecorder;
     }
 
-    // 一步处理的结果：新的会话状态 + 要回给乘客的话（null 表示没什么要问的，继续往下推进）
-    private record Step(Session session, AssistantReply reply) {}
+    // 一步处理的结果：新的会话状态 + 要回给乘客的话 + 这是哪种结局。
+// next 表示没什么要问的，继续往下推进；reply 必须同时给出结局，trace 里才不会出现空的 outcome
+    private record Step(Session session, AssistantReply reply, TraceOutcome outcome) {
+        static Step next(Session s) { return new Step(s, null, null); }
+        static Step reply(Session s, AssistantReply r, TraceOutcome o) { return new Step(s, r, o); }
+    }
 
     // 原来的方法保留，给普通接口和测试用
     public AssistantReply chat(long passengerId, String text, Integer choiceIndex) {
         return chat(passengerId, text, choiceIndex, ChatProgress.NONE);
     }
 
-    public AssistantReply chat(long passengerId, String text, Integer choiceIndex, ChatProgress progress) {
+    //chat()	创建追踪对象、捕获异常、提交记录
+    public AssistantReply chat(long passengerId, String text,
+                               Integer choiceIndex, ChatProgress progress) {
+
+        TurnTrace trace = new TurnTrace(passengerId, text, choiceIndex);
+
+        try {
+            return handle(passengerId, text, choiceIndex, progress, trace);
+        } catch (BizException e) {
+            trace.fail(e.getErrorCode().getCode());
+            throw e;
+        } catch (RuntimeException e) {
+            trace.fail(ErrorCode.SYSTEM_ERROR.getCode());
+            throw e;
+        } finally {
+            traceRecorder.record(trace);
+        }
+    }
+
+    private AssistantReply handle(long passengerId, String text, Integer choiceIndex,
+                                  ChatProgress progress, TurnTrace trace) {
         Session session = store.loadSession(passengerId);
+        trace.session(session.id());
 
         Step step;
         if (choiceIndex != null && session.choosingFor() != null) {
             step = choose(session, choiceIndex);
         } else if (text == null || text.isBlank()) {
             step = session.choosingFor() != null
-                    ? new Step(session, AssistantReply.choices("请从这几个里选一个：", session.choices()))
-                    : new Step(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"));
+                    ? Step.reply(session, AssistantReply.choices("请从这几个里选一个：", session.choices()), TraceOutcome.REPROMPT)
+                    : Step.reply(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"), TraceOutcome.REPROMPT);
         } else {
-            step = understand(session, text, progress);
+            step = understand(session, text, progress, trace);
         }
         if (step.reply() == null) {
-            step = resumePendingTo(step.session(), progress);
+            step = resumePendingTo(step.session(), progress, trace);
         }
         if (step.reply() == null) {
             step = advance(passengerId, step.session(), progress);
         }
 
         store.saveSession(passengerId, step.session());
+        trace.finish(step.outcome(), step.reply());
         return step.reply();
     }
 
     // 第一句里提到的终点，起点定了之后接着处理，不再问乘客一遍
-    private Step resumePendingTo(Session s, ChatProgress progress) {
+    private Step resumePendingTo(Session s, ChatProgress progress, TurnTrace trace) {
         if (s.to() != null || s.pendingTo() == null) {
-            return new Step(s, null);
+            return Step.next(s);
         }
-        return fill(s.forgetPendingTo(), Slot.TO, s.pendingTo(), progress);
+        return fill(s.forgetPendingTo(), Slot.TO, s.pendingTo(), progress, trace);
     }
 
     // 乘客点了第几个候选
     private Step choose(Session s, int index) {
         if (index < 0 || index >= s.choices().size()) {
-            return new Step(s, AssistantReply.choices("请从这几个里选一个：", s.choices()));
+            return Step.reply(s, AssistantReply.choices("请从这几个里选一个：", s.choices()), TraceOutcome.REPROMPT);
         }
         Place picked = s.choices().get(index);
-        return new Step(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked), null);
+        return Step.next(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked));
     }
 
-    private Step understand(Session s, String text, ChatProgress progress) {
+    private Step understand(Session s, String text, ChatProgress progress, TurnTrace trace) {
         progress.stage("正在理解你的话……");
-        RideIntent intent = intentExtractor.extract(text, s);
+        IntentExtractor.Extraction extraction = intentExtractor.extract(text, s);
+        trace.model(extraction);
+        RideIntent intent = extraction.intent();
 
-        // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
         if (s.choosingFor() != null && intent.choice() != null) {
             return choose(s, intent.choice());
         }
         if (intent.intent() != Intent.CALL_RIDE) {
-            return new Step(s, AssistantReply.text(notSupportedYet(intent.intent())));
+            return Step.reply(s, AssistantReply.text(notSupportedYet(intent.intent())), TraceOutcome.NOT_SUPPORTED);
         }
         if (intent.departLater()) {
-            return new Step(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"));
+            return Step.reply(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"), TraceOutcome.DEPART_LATER);
         }
         if (intent.from() != null) {
-            Step st = fill(s, Slot.FROM, intent.from(), progress);
+            Step st = fill(s, Slot.FROM, intent.from(), progress, trace);
             if (st.reply() != null) {
                 // 起点还要问，先把这句里的终点记下来，起点定了再接着处理
-                return intent.to() == null ? st : new Step(st.session().rememberTo(intent.to()), st.reply());
+                return intent.to() == null ? st
+                        : Step.reply(st.session().rememberTo(intent.to()), st.reply(), st.outcome());
             }
             s = st.session();
         }
         if (intent.to() != null) {
-            Step st = fill(s, Slot.TO, intent.to(), progress);
+            Step st = fill(s, Slot.TO, intent.to(), progress, trace);
             if (st.reply() != null) return st;
             s = st.session();
         }
-        return new Step(s, null);
+        return Step.next(s);
     }
-
     // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
-    private Step fill(Session s, Slot slot, String words, ChatProgress progress) {
+    private Step fill(Session s, Slot slot, String words, ChatProgress progress, TurnTrace trace) {
         progress.stage("正在查找“" + words + "”……");
-        return switch (placeResolver.resolve(words)) {
-            case Resolved r -> new Step(slot == Slot.FROM ? s.withFrom(r.place()) : s.withTo(r.place()), null);
-            case NeedChoice c -> new Step(s.askChoice(slot, c.choices()),
-                    AssistantReply.choices("你说的“" + words + "”是哪一个？", c.choices()));
-            case NotFound n -> new Step(s, AssistantReply.text("没找到“" + words + "”，换个说法试试？"));
+        long t0 = System.nanoTime();
+        Resolution resolution = placeResolver.resolve(words);
+        trace.addMapMs(TurnTrace.msSince(t0));
+
+        return switch (resolution) {
+            case Resolved r -> Step.next(slot == Slot.FROM ? s.withFrom(r.place()) : s.withTo(r.place()));
+            case NeedChoice c -> Step.reply(s.askChoice(slot, c.choices()),
+                    AssistantReply.choices("你说的“" + words + "”是哪一个？", c.choices()), TraceOutcome.NEED_CHOICE);
+            case NotFound n -> Step.reply(s, AssistantReply.text("没找到“" + words + "”，换个说法试试？"),
+                    TraceOutcome.NOT_FOUND);
         };
     }
 
     // 缺什么问什么；起点终点都有了就生成确认卡
     private Step advance(long passengerId, Session s, ChatProgress progress) {
         if (s.from() == null) {
-            return new Step(s.asking(Slot.FROM), AssistantReply.text("从哪里出发？"));
+            return Step.reply(s.asking(Slot.FROM), AssistantReply.text("从哪里出发？"), TraceOutcome.ASK_FROM);
         }
         if (s.to() == null) {
-            return new Step(s.asking(Slot.TO), AssistantReply.text("要去哪里？"));
+            return Step.reply(s.asking(Slot.TO), AssistantReply.text("要去哪里？"), TraceOutcome.ASK_TO);
         }
         ConfirmCard card = buildCard(passengerId, s);
         store.saveCard(card);
-        return new Step(s.withCard(card.id()), AssistantReply.card(cardText(card, properties), card));
+        return Step.reply(s.withCard(card.id()), AssistantReply.card(cardText(card, properties), card), TraceOutcome.CARD);
     }
 
     // 附近没车时，下单前就说清楚：范围多大、等不到会怎样、等的时候能不能反悔。
