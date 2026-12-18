@@ -98,8 +98,9 @@ class IntentExtractorTest {
     }
 
     private RideIntent show(String text, Session s) {
-        RideIntent r = extractor.extract(text, s);
-        System.out.println(text + "  →  " + r);
-        return r;
+        IntentExtractor.Extraction e = extractor.extract(text, s);
+        System.out.println(text + "  →  " + e.intent()
+                + "  （" + e.modelMs() + "ms，token " + e.promptTokens() + " / " + e.completionTokens() + "）");
+        return e.intent();
     }
 }

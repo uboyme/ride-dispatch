@@ -2,6 +2,9 @@ package com.caojie.ridedispatch.assistant.intent;
 
 import com.caojie.ridedispatch.assistant.session.Session;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ResponseEntity;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Component;
 
 // 把乘客的一句话变成 RideIntent。只做"听懂"，不查地图、不下单
@@ -32,14 +35,31 @@ public class IntentExtractor {
 
     private final ChatClient chatClient;
 
+    // 一次理解的结果：意图，加上给 trace 用的信息（版本、实际发给模型的内容、耗时、token）
+    public record Extraction(RideIntent intent, String promptVersion, String modelInput,
+                             long modelMs, Integer promptTokens, Integer completionTokens) {}
+
     public IntentExtractor(ChatClient.Builder builder) {
         this.chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
     }
 
-    public RideIntent extract(String userText, Session session) {
-        return chatClient.prompt()
-                .user(IntentContext.render(session, userText))
+    public Extraction extract(String userText, Session session) {
+        String input = IntentContext.render(session, userText);
+        long t0 = System.nanoTime();
+        ResponseEntity<ChatResponse, RideIntent> r = chatClient.prompt()
+                .user(input)
                 .call()
-                .entity(RideIntent.class);
+                .responseEntity(RideIntent.class);
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+
+        Usage usage = r.response() == null ? null : r.response().getMetadata().getUsage();
+        return new Extraction(r.entity(), PROMPT_VERSION, input, ms,
+                usage == null ? null : toInt(usage.getPromptTokens()),
+                usage == null ? null : toInt(usage.getCompletionTokens()));
+    }
+
+    // token 数在不同版本的 Spring AI 里有的是 Integer、有的是 Long，统一按 Number 处理
+    private static Integer toInt(Number n) {
+        return n == null ? null : n.intValue();
     }
 }

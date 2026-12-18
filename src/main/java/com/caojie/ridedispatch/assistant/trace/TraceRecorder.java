@@ -1,0 +1,96 @@
+package com.caojie.ridedispatch.assistant.trace;
+
+import com.caojie.ridedispatch.assistant.AssistantReply;
+import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
+import com.caojie.ridedispatch.entity.AssistantTrace;
+import com.caojie.ridedispatch.mapper.AssistantTraceMapper;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+// 把一轮对话的记录写进 assistant_trace。异步写：不让乘客等写库；失败只打日志：记录不能影响对话
+@Slf4j
+@Component
+public class TraceRecorder {
+
+    private final AssistantTraceMapper mapper;
+    private final JsonMapper json;
+
+    // 单独一个单线程池，不和对话共用线程：写库再慢也只是记录排队，占不到对话的线程。
+    // 队列满了（比如数据库卡住）就丢掉这条记录：宁可少一条记录，也不能让对话线程阻塞在这里
+    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+            1, 1, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1000),
+            Thread.ofPlatform().name("trace-", 0).factory(),
+            (task, pool) -> log.warn("trace 队列已满，丢弃一条记录"));
+
+    public TraceRecorder(AssistantTraceMapper mapper, JsonMapper json) {
+        this.mapper = mapper;
+        this.json = json;
+    }
+
+    // 不会抛异常：这个方法在对话的 finally 里调用，finally 里抛出的异常会盖掉原本的返回值或异常
+    public void record(TurnTrace t) {
+        try {
+            // 在当前线程把记录转成一行数据再交出去：交给别的线程的东西，最好之后不会再被修改
+            AssistantTrace row = toRow(t);
+            executor.execute(() -> {
+                try {
+                    mapper.insert(row);
+                } catch (Exception e) {
+                    log.warn("写 trace 失败 passengerId={}", row.getPassengerId(), e);
+                }
+            });
+        } catch (Exception e) {
+            log.warn("生成 trace 失败 passengerId={}", t.getPassengerId(), e);
+        }
+    }
+
+    private AssistantTrace toRow(TurnTrace t) {
+        AssistantTrace row = new AssistantTrace();
+        row.setSessionId(t.getSessionId());
+        row.setPassengerId(t.getPassengerId());
+        row.setSource("ONLINE");
+        row.setUserText(cut(t.getUserText(), 200));
+        row.setChoiceIndex(t.getChoiceIndex());
+
+        IntentExtractor.Extraction e = t.getExtraction();
+        if (e != null) {
+            row.setPromptVersion(e.promptVersion());
+            row.setModelInput(cut(e.modelInput(), 2000));
+            row.setModelOutput(cut(json.writeValueAsString(e.intent()), 500));
+            row.setModelMs((int) e.modelMs());
+            row.setPromptTokens(e.promptTokens());
+            row.setCompletionTokens(e.completionTokens());
+        }
+
+        row.setMapMs(t.getMapMs() == null ? null : t.getMapMs().intValue());
+        row.setTotalMs((int) t.getTotalMs());
+        row.setOutcome(t.getOutcome() == null ? null : t.getOutcome().name());
+
+        AssistantReply reply = t.getReply();
+        if (reply != null) {
+            row.setReplyText(cut(reply.text(), 500));
+            row.setCardId(reply.card() == null ? null : reply.card().id());
+        }
+        row.setErrorCode(t.getErrorCode());
+        return row;
+    }
+
+    // 超长就截断：MySQL 严格模式下超长会整行插入失败，这条记录就丢了
+    private static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+
+    // 应用关闭时，把队列里还没写的记录写完再走（最多等 5 秒）
+    @PreDestroy
+    void shutdown() throws InterruptedException {
+        executor.shutdown();
+        executor.awaitTermination(5, TimeUnit.SECONDS);
+    }
+}

@@ -1,0 +1,13 @@
+package com.caojie.ridedispatch.assistant.trace;
+
+public enum TraceOutcome {
+    CARD,           // 出了确认卡
+    NEED_CHOICE,    // 地点有多个候选，让乘客选
+    ASK_FROM,       // 缺起点，追问
+    ASK_TO,         // 缺终点，追问
+    NOT_FOUND,      // 地点没找到
+    NOT_SUPPORTED,  // 不是叫车（查进度、取消、问规则、闲聊），暂不支持
+    DEPART_LATER,   // 要预约，暂不支持
+    REPROMPT,       // 空消息或选的序号不对，重新提示
+    ERROR           // 出错
+}
