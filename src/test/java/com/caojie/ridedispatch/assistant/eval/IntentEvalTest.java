@@ -31,13 +31,15 @@ import static java.util.stream.Collectors.toList;
 // 意图理解评测：读 eval/intent-cases.json，每条用例调 RUNS 次模型，按场景统计准确率，
 // 打印一份能直接贴进 BENCHMARK 的报告；每次调用也写进 assistant_trace（source = EVAL），以后可以按版本对比。
 // 它是评测不是单元测试：准确率低不会让测试失败。会花钱、要几分钟，所以默认不跑，
-// 要跑时在这个测试的运行配置里加环境变量 RUN_EVAL=true
+// 要跑时在这个测试的运行配置里加环境变量 RUN_EVAL=true。
+// 复查某几条：再加 EVAL_CASES=half-04,multi-06（只跑这几条）和 EVAL_RUNS=20（每条跑 20 次），把出错率测准
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnabledIfEnvironmentVariable(named = "RUN_EVAL", matches = "true")
 class IntentEvalTest {
 
-    // 每条跑 3 次：同一句话模型可能这次对、下次错，跑一次分不出"稳定对"和"碰巧对"
-    private static final int RUNS = 3;
+    // 默认每条跑 3 次：同一句话模型可能这次对、下次错，跑一次分不出"稳定对"和"碰巧对"。
+    // 3 次也只是粗筛（出错率 50% 的用例有 1/8 的概率 3 次全对），可疑的用例用 EVAL_RUNS 加大次数复查
+    private static final int RUNS = intEnv("EVAL_RUNS", 3);
     // qwen-plus 原价（元/百万 token，2026-12 查阅百炼价格页），只用来估算成本
     private static final double INPUT_PRICE = 0.8;
     private static final double OUTPUT_PRICE = 2.0;
@@ -59,7 +61,7 @@ class IntentEvalTest {
 
     @Test
     void evaluate() throws IOException {
-        List<EvalCase> cases = load();
+        List<EvalCase> cases = filter(load(), System.getenv("EVAL_CASES"));
         // 评测运行的 id：带上提示词版本和时间，写进 trace 的 session_id，同一次运行的记录挂在一起
         String runId = IntentExtractor.PROMPT_VERSION + "-"
                 + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"));
@@ -137,6 +139,18 @@ class IntentEvalTest {
     private static Place toPlace(String s) {
         String[] parts = s.split("\\|");
         return new Place(parts[0], parts.length > 1 ? parts[1] : "", 0, 0);
+    }
+
+    // EVAL_CASES 没设就跑全部；设了就只跑列出的那几条
+    private static List<EvalCase> filter(List<EvalCase> all, String ids) {
+        if (ids == null || ids.isBlank()) return all;
+        List<String> wanted = List.of(ids.replace(" ", "").split(","));
+        return all.stream().filter(c -> wanted.contains(c.id())).toList();
+    }
+
+    private static int intEnv(String name, int defaultValue) {
+        String v = System.getenv(name);
+        return v == null || v.isBlank() ? defaultValue : Integer.parseInt(v.trim());
     }
 
     private List<EvalCase> load() throws IOException {
