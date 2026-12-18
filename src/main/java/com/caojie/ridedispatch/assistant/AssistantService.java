@@ -46,7 +46,8 @@ public class AssistantService {
 
     public AssistantService(IntentExtractor intentExtractor, PlaceResolver placeResolver,
                             FareEstimator fareEstimator, NearbyDrivers nearbyDrivers,
-                            AssistantStore store, OrderService orderService, RideDispatchProperties properties,TraceRecorder traceRecorder) {
+                            AssistantStore store, OrderService orderService, RideDispatchProperties properties,
+                            TraceRecorder traceRecorder) {
         this.intentExtractor = intentExtractor;
         this.placeResolver = placeResolver;
         this.fareEstimator = fareEstimator;
@@ -58,7 +59,7 @@ public class AssistantService {
     }
 
     // 一步处理的结果：新的会话状态 + 要回给乘客的话 + 这是哪种结局。
-// next 表示没什么要问的，继续往下推进；reply 必须同时给出结局，trace 里才不会出现空的 outcome
+    // next 表示没什么要问的，继续往下推进；reply 必须同时给出结局，trace 里才不会出现空的 outcome
     private record Step(Session session, AssistantReply reply, TraceOutcome outcome) {
         static Step next(Session s) { return new Step(s, null, null); }
         static Step reply(Session s, AssistantReply r, TraceOutcome o) { return new Step(s, r, o); }
@@ -69,10 +70,8 @@ public class AssistantService {
         return chat(passengerId, text, choiceIndex, ChatProgress.NONE);
     }
 
-    //chat()	创建追踪对象、捕获异常、提交记录
-    public AssistantReply chat(long passengerId, String text,
-                               Integer choiceIndex, ChatProgress progress) {
-
+    // 外层只管记录：建一轮的 trace、出错时记下错误码、最后交给 TraceRecorder。业务流程在 handle 里
+    public AssistantReply chat(long passengerId, String text, Integer choiceIndex, ChatProgress progress) {
         TurnTrace trace = new TurnTrace(passengerId, text, choiceIndex);
 
         try {
@@ -84,7 +83,7 @@ public class AssistantService {
             trace.fail(ErrorCode.SYSTEM_ERROR.getCode());
             throw e;
         } finally {
-            traceRecorder.record(trace);
+            traceRecorder.record(trace);   // 成功和失败都记：出错的那些轮最需要回放
         }
     }
 
@@ -138,6 +137,7 @@ public class AssistantService {
         trace.model(extraction);
         RideIntent intent = extraction.intent();
 
+        // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
         if (s.choosingFor() != null && intent.choice() != null) {
             return choose(s, intent.choice());
         }
@@ -163,6 +163,7 @@ public class AssistantService {
         }
         return Step.next(s);
     }
+
     // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
     private Step fill(Session s, Slot slot, String words, ChatProgress progress, TurnTrace trace) {
         progress.stage("正在查找“" + words + "”……");

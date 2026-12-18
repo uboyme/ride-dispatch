@@ -13,7 +13,7 @@ public record Session(
         List<Place> choices,
         String cardId,
         Slot asking,
-        String pendingTo
+        String pendingTo     // 第一句里提到、还没来得及处理的终点原话；起点定了再接着处理
 ) {
     public static Session empty() {
         return new Session(UUID.randomUUID().toString(), null, null, null, List.of(), null, null, null);
