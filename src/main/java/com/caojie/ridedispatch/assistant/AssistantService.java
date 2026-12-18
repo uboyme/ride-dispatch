@@ -137,9 +137,10 @@ public class AssistantService {
         IntentExtractor.Extraction extraction = intentExtractor.extract(text, s);
         trace.model(extraction);
         RideIntent intent = extraction.intent();
-        // 模型偶尔会把"我这里"当成地名填进来，代码兜底：当作没说
+        // 模型偶尔会把"我这里"当成地名填进来，代码兜底：当作没说。下面只用 from、to，不再直接用 intent.from()/to()
         String from = SelfLocation.matches(intent.from()) ? null : intent.from();
         String to = SelfLocation.matches(intent.to()) ? null : intent.to();
+
         // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
         if (s.choosingFor() != null && intent.choice() != null) {
             return choose(s, intent.choice());
@@ -150,17 +151,17 @@ public class AssistantService {
         if (intent.departLater()) {
             return Step.reply(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"), TraceOutcome.DEPART_LATER);
         }
-        if (intent.from() != null) {
-            Step st = fill(s, Slot.FROM, intent.from(), progress, trace);
+        if (from != null) {
+            Step st = fill(s, Slot.FROM, from, progress, trace);
             if (st.reply() != null) {
                 // 起点还要问，先把这句里的终点记下来，起点定了再接着处理
-                return intent.to() == null ? st
-                        : Step.reply(st.session().rememberTo(intent.to()), st.reply(), st.outcome());
+                return to == null ? st
+                        : Step.reply(st.session().rememberTo(to), st.reply(), st.outcome());
             }
             s = st.session();
         }
-        if (intent.to() != null) {
-            Step st = fill(s, Slot.TO, intent.to(), progress, trace);
+        if (to != null) {
+            Step st = fill(s, Slot.TO, to, progress, trace);
             if (st.reply() != null) return st;
             s = st.session();
         }
