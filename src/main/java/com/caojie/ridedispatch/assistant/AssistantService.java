@@ -11,6 +11,7 @@ import com.caojie.ridedispatch.assistant.place.Resolution;
 import com.caojie.ridedispatch.assistant.place.Resolution.NeedChoice;
 import com.caojie.ridedispatch.assistant.place.Resolution.NotFound;
 import com.caojie.ridedispatch.assistant.place.Resolution.Resolved;
+import com.caojie.ridedispatch.assistant.place.SelfLocation;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.ConfirmCard;
 import com.caojie.ridedispatch.assistant.session.Session;
@@ -136,7 +137,9 @@ public class AssistantService {
         IntentExtractor.Extraction extraction = intentExtractor.extract(text, s);
         trace.model(extraction);
         RideIntent intent = extraction.intent();
-
+        // 模型偶尔会把"我这里"当成地名填进来，代码兜底：当作没说
+        String from = SelfLocation.matches(intent.from()) ? null : intent.from();
+        String to = SelfLocation.matches(intent.to()) ? null : intent.to();
         // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
         if (s.choosingFor() != null && intent.choice() != null) {
             return choose(s, intent.choice());
