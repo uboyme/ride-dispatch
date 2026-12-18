@@ -14,7 +14,7 @@ public class IntentExtractor {
     // 提示词的版本号：以后改提示词就升版本，D4 的 trace 和评测会记下是哪个版本，
     // 才能回答"准确率变化是不是改提示词带来的"
     // v1：只看一句话；v2：加"助手刚问的问题"；v3：完整对话状态（候选、已定地点）+ 原话边界
-    public static final String PROMPT_VERSION = "intent-v3";
+    public static final String PROMPT_VERSION = "intent-v4";
 
     private static final String SYSTEM_PROMPT = """
         你是网约车平台的叫车助手，只负责理解乘客这一句话，不负责回答。
@@ -22,7 +22,9 @@ public class IntentExtractor {
         规则：
         1. 地点保留乘客原话，不要改写、补全或猜测具体位置。
         2. 乘客没说的信息填 null，不要根据常识补充。
-        3. "我这里""当前位置"这类说法，当作没说出发地，填 null。
+        3. 乘客用"我这里""我这儿""当前位置"这类说法指代自己所在的位置时，当作没说出发地，填 null，
+           包括"从我这里去国贸"这种句式：from 填 null，to 填"国贸"。系统会再问乘客从哪里出发。
+           但"西单这边"这种带了具体地名的，地名照常填。
         4. 和叫车、订单、平台规则都无关的话，意图填 OTHER。
         5. 如果有"助手刚问的问题"，乘客只说了一个地名时，意图是 CALL_RIDE，把地名填进被问的那个字段。
         6. 如果有"等乘客选择的候选"，乘客是在选其中一个（如"第二个""地铁站那个""大兴的"）时，
