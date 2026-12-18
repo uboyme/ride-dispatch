@@ -38,17 +38,40 @@ public class TraceRecorder {
     public void record(TurnTrace t) {
         try {
             // 在当前线程把记录转成一行数据再交出去：交给别的线程的东西，最好之后不会再被修改
-            AssistantTrace row = toRow(t);
-            executor.execute(() -> {
-                try {
-                    mapper.insert(row);
-                } catch (Exception e) {
-                    log.warn("写 trace 失败 passengerId={}", row.getPassengerId(), e);
-                }
-            });
+            submit(toRow(t));
         } catch (Exception e) {
             log.warn("生成 trace 失败 passengerId={}", t.getPassengerId(), e);
         }
+    }
+
+    // 评测的一次调用：只测"听懂"，没有代码的决定和回复，outcome 留空。
+    // session_id 填这次评测运行的 id，同一次运行的记录挂在一起，不同运行之间可以对比
+    public void recordEval(String runId, String caseId, String userText,
+                           IntentExtractor.Extraction e, boolean pass) {
+        try {
+            AssistantTrace row = new AssistantTrace();
+            row.setSessionId(runId);
+            row.setPassengerId(0L);   // 评测没有真实乘客
+            row.setSource("EVAL");
+            row.setUserText(cut(userText, 200));
+            fillModel(row, e);
+            row.setTotalMs((int) e.modelMs());
+            row.setEvalCase(caseId);
+            row.setEvalPass(pass);
+            submit(row);
+        } catch (Exception ex) {
+            log.warn("生成评测 trace 失败 case={}", caseId, ex);
+        }
+    }
+
+    private void submit(AssistantTrace row) {
+        executor.execute(() -> {
+            try {
+                mapper.insert(row);
+            } catch (Exception e) {
+                log.warn("写 trace 失败 passengerId={}", row.getPassengerId(), e);
+            }
+        });
     }
 
     private AssistantTrace toRow(TurnTrace t) {
@@ -59,14 +82,8 @@ public class TraceRecorder {
         row.setUserText(cut(t.getUserText(), 200));
         row.setChoiceIndex(t.getChoiceIndex());
 
-        IntentExtractor.Extraction e = t.getExtraction();
-        if (e != null) {
-            row.setPromptVersion(e.promptVersion());
-            row.setModelInput(cut(e.modelInput(), 2000));
-            row.setModelOutput(cut(json.writeValueAsString(e.intent()), 500));
-            row.setModelMs((int) e.modelMs());
-            row.setPromptTokens(e.promptTokens());
-            row.setCompletionTokens(e.completionTokens());
+        if (t.getExtraction() != null) {
+            fillModel(row, t.getExtraction());
         }
 
         row.setMapMs(t.getMapMs() == null ? null : t.getMapMs().intValue());
@@ -80,6 +97,16 @@ public class TraceRecorder {
         }
         row.setErrorCode(t.getErrorCode());
         return row;
+    }
+
+    // 模型相关的几列：线上和评测共用
+    private void fillModel(AssistantTrace row, IntentExtractor.Extraction e) {
+        row.setPromptVersion(e.promptVersion());
+        row.setModelInput(cut(e.modelInput(), 2000));
+        row.setModelOutput(cut(json.writeValueAsString(e.intent()), 500));
+        row.setModelMs((int) e.modelMs());
+        row.setPromptTokens(e.promptTokens());
+        row.setCompletionTokens(e.completionTokens());
     }
 
     // 超长就截断：MySQL 严格模式下超长会整行插入失败，这条记录就丢了
