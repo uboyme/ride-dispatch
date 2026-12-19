@@ -67,6 +67,10 @@ ride-dispatch:
   order-retention-hours: 0
   # 每小时第 17 分钟清理一次（错开整点，避免和别的定时任务挤在一起）
   order-cleanup-cron: "0 17 * * * *"
+  # 叫车助手的线上对话记录保留多少天：里面有乘客原话（可能有住址），够排查问题、对比版本就删；0 = 不清理
+  trace-retention-days: 30
+  # 每天 3:23 清理一次（夜里量最少；错开整点和订单清理的第 17 分钟）
+  trace-cleanup-cron: "0 23 3 * * *"
 
 server:
   tomcat:

@@ -2,10 +2,12 @@ package com.caojie.ridedispatch.job;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
+import com.caojie.ridedispatch.entity.AssistantTrace;
 import com.caojie.ridedispatch.entity.OrderReject;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.OrderStatus;
 import com.caojie.ridedispatch.enums.ServiceType;
+import com.caojie.ridedispatch.mapper.AssistantTraceMapper;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
 import com.caojie.ridedispatch.service.DriverService;
@@ -44,6 +46,7 @@ public class MaintenanceJob {
     private final LostDriverService lostDriverService;
     private final RideOrderMapper orderMapper;
     private final OrderRejectMapper rejectMapper;
+    private final AssistantTraceMapper traceMapper;
     private final RideDispatchProperties properties;
 
     /*
@@ -129,6 +132,25 @@ public class MaintenanceJob {
                 log.warn("对账：从 {} 移出 {} 个没有心跳记录的司机", geoKey, removed);
             }
         }
+    }
+
+    // 叫车助手的线上对话记录：超过保留天数就删。只删线上（有乘客原话），评测记录是各提示词版本的对比历史，保留。
+    // 没有关联表，不用像清理订单那样先查 id，直接 DELETE ... LIMIT（走 idx_created 范围查找），每批一个小事务
+    @Scheduled(cron = "${ride-dispatch.trace-cleanup-cron:0 23 3 * * *}")
+    public void cleanOldTraces() throws InterruptedException {
+        if (properties.traceRetentionDays() <= 0) return;
+        LocalDateTime before = LocalDateTime.now().minusDays(properties.traceRetentionDays());
+        int total = 0;
+        for (int batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
+            int deleted = traceMapper.delete(new LambdaQueryWrapper<AssistantTrace>()
+                    .eq(AssistantTrace::getSource, "ONLINE")
+                    .lt(AssistantTrace::getCreatedAt, before)
+                    .last("LIMIT " + DELETE_BATCH));
+            total += deleted;
+            if (deleted < DELETE_BATCH) break;
+            Thread.sleep(100);   // 批与批之间歇一下，把数据库让给正常请求
+        }
+        if (total > 0) log.info("清理叫车助手对话记录 {} 条（{} 天以前）", total, properties.traceRetentionDays());
     }
 
     // Java 怎么把参数传给 Lua：execute(脚本, key 列表, 其余参数...)。
