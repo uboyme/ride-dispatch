@@ -18,7 +18,8 @@ public record RideDispatchProperties(
         long dispatchGiveUpMinutes,
         long timeoutFallbackGraceSeconds,
         long heartbeatTimeoutSeconds,     // 司机多久没上报位置算失联
-        int orderRetentionHours) {
+        int orderRetentionHours,
+        int traceRetentionDays) {        // 叫车助手线上对话记录保留多少天，之后定时删除；0 = 不清理
 
     public String geoKey(ServiceType serviceType) {
         return geoKeyPrefix + serviceType.getCode();
