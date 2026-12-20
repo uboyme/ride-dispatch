@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.auth.PublicApi;
 import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.dto.CreateDriverRequest;
 import com.caojie.ridedispatch.dto.LocationRequest;
@@ -14,6 +15,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+@PublicApi
 @Tag(name = "司机", description = "司机注册、上下线、位置上报")
 @RestController
 @RequestMapping("/drivers")

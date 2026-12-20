@@ -100,3 +100,9 @@ fare:
   per-km: "2.30"
   detour-factor: 1.4
   premium-multiplier: "1.5"
+
+auth:
+  # token 多久不用就失效：每次使用都会重新计时（滑动过期）
+  token-ttl: 7d
+  # 管理员密码：只从环境变量读，不写进代码和配置文件；不配就不开放管理员登录
+  admin-password: ${ADMIN_PASSWORD:}

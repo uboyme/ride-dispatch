@@ -2,6 +2,7 @@ package com.caojie.ridedispatch.controller;
 
 import com.caojie.ridedispatch.assistant.AssistantReply;
 import com.caojie.ridedispatch.assistant.AssistantService;
+import com.caojie.ridedispatch.auth.PublicApi;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.common.Result;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 
+@PublicApi
 @Slf4j
 @Tag(name = "AI 叫车助手", description = "对话叫车：听懂 → 确定地点 → 确认卡 → 下单")
 @RestController

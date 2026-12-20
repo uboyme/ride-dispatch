@@ -10,6 +10,8 @@ public enum ErrorCode {
     SUCCESS(0, HttpStatus.OK, "success"),
 
     PARAM_INVALID(40000, HttpStatus.BAD_REQUEST, "参数错误"),
+    UNAUTHORIZED(40100, HttpStatus.UNAUTHORIZED, "请先登录"),
+    FORBIDDEN(40300, HttpStatus.FORBIDDEN, "没有权限"),
     ROUTE_NOT_FOUND(40400, HttpStatus.NOT_FOUND, "接口不存在"),
     DRIVER_NOT_FOUND(40401, HttpStatus.NOT_FOUND, "司机不存在"),
     ORDER_NOT_FOUND(40402, HttpStatus.NOT_FOUND, "订单不存在"),

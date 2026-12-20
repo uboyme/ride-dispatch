@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.auth.PublicApi;
 import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.dto.CreateOrderRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
@@ -10,6 +11,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+@PublicApi
 @Tag(name = "订单", description = "下单、接单、行程推进、取消")
 @RestController
 @RequestMapping("/orders")

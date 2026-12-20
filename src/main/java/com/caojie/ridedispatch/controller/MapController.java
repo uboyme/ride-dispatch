@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.auth.PublicApi;
 import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.map.MapSnapshot;
 import com.caojie.ridedispatch.map.MapSnapshotService;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@PublicApi
 @Tag(name = "地图", description = "监控大屏用的实时快照")
 @RestController
 @RequestMapping("/admin/map")
