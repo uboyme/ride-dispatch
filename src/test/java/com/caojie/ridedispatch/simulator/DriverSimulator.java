@@ -75,8 +75,14 @@ public class DriverSimulator {
 
     // ===== 业务统计（整个运行期间） =====
     static final AtomicInteger ordersCreated = new AtomicInteger();
-    // 每单用一个新乘客：同一乘客只能有一个进行中的订单，复用乘客会被 409 拦下
-    static final AtomicLong nextPassengerId = new AtomicLong(1_000_000_000L + PHONE_BASE * 100_000);
+    // 下单要先登录（D5）：启动时用游客登录拿一批乘客 token，下单时轮流用。
+    // 同一乘客只能有一个进行中的订单，所以池子要比"同时进行中的订单数"大：
+    // 约 每秒下单数 ×（行程 + 派单等待约 60 秒）× 1.5，至少 50 个；也可以用 -DpassengerPool 指定
+    static final int PASSENGER_POOL = Integer.getInteger("passengerPool", (int) Math.max(50,
+            Math.ceil(PASSENGERS * 1000.0 / ORDER_INTERVAL_MS * (TRIP_MS / 1000.0 + 60) * 1.5)));
+    static final List<String> passengerTokens = new ArrayList<>();
+    static final AtomicInteger nextPassenger = new AtomicInteger();
+    static final AtomicInteger passengerBusy = new AtomicInteger();   // 轮到的乘客还有进行中的订单（40905），这次跳过
     static final AtomicInteger accepted = new AtomicInteger();
     static final AtomicInteger acceptFailed = new AtomicInteger();
     static final AtomicInteger rejected = new AtomicInteger();
@@ -114,6 +120,8 @@ public class DriverSimulator {
         System.out.printf(Locale.ROOT, "下单约 %.1f 单/秒（%d 个乘客线程，各每 %d ms 一单）｜一趟行程 %d 秒｜预计忙碌司机约 %.0f 个%n",
                 ordersPerSecond, PASSENGERS, ORDER_INTERVAL_MS, TRIP_MS / 1000,
                 Math.min(DRIVER_COUNT, ordersPerSecond * TRIP_MS / 1000));
+
+        loginPassengers();
 
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 1; i <= DRIVER_COUNT; i++) {
@@ -371,6 +379,16 @@ public class DriverSimulator {
         }
     }
 
+    // 游客登录拿一批乘客 token：乘客 id 由服务端分配，不能自己指定
+    static void loginPassengers() throws Exception {
+        for (int i = 0; i < PASSENGER_POOL; i++) {
+            JsonNode r = post("/auth/guest", null);
+            if (r.path("code").asInt() != 0) throw new IllegalStateException("游客登录失败：" + r);
+            passengerTokens.add(r.path("data").path("token").asString());
+        }
+        System.out.printf("已用游客登录准备 %d 个乘客，下单时轮流使用%n", PASSENGER_POOL);
+    }
+
     static long createDriver(int no) throws Exception {
         String phone = String.format("13%09d", PHONE_BASE * 10_000 + no);
         String body = String.format(
@@ -392,12 +410,16 @@ public class DriverSimulator {
         while (running) {
             try {
                 String body = String.format(Locale.ROOT,
-                        "{\"passengerId\":%d,\"serviceType\":1,\"startLng\":%.6f,\"startLat\":%.6f,\"startAddress\":\"模拟起点\",\"endLng\":%.6f,\"endLat\":%.6f,\"endAddress\":\"模拟终点\"}",
-                        nextPassengerId.getAndIncrement(),
+                        "{\"serviceType\":1,\"startLng\":%.6f,\"startLat\":%.6f,\"startAddress\":\"模拟起点\",\"endLng\":%.6f,\"endLat\":%.6f,\"endAddress\":\"模拟终点\"}",
                         CENTER_LNG + random(-0.02, 0.02), CENTER_LAT + random(-0.02, 0.02),
                         CENTER_LNG + random(-0.05, 0.05), CENTER_LAT + random(-0.05, 0.05));
-                post("/orders", body);
-                ordersCreated.incrementAndGet();
+                // 乘客是谁由 token 决定，请求体里不再有 passengerId
+                String token = passengerTokens.get(Math.floorMod(nextPassenger.getAndIncrement(), passengerTokens.size()));
+                JsonNode r = post("/orders", body, token);
+                int code = r.path("code").asInt();
+                if (code == 0) ordersCreated.incrementAndGet();
+                else if (code == 40905) passengerBusy.incrementAndGet();
+                else reportError("下单失败", new IllegalStateException(r.toString()));
             } catch (InterruptedException e) {
                 return;
             } catch (Exception e) {
@@ -434,8 +456,8 @@ public class DriverSimulator {
     }
 
     static void printStats() {
-        System.out.printf("下单 %d｜接单 %d｜接单失败 %d｜拒单 %d｜不理 %d｜完成 %d｜重新上线 %d｜出错 %d｜行程中 %d%n",
-                ordersCreated.get(), accepted.get(), acceptFailed.get(), rejected.get(),
+        System.out.printf("下单 %d（乘客忙跳过 %d）｜接单 %d｜接单失败 %d｜拒单 %d｜不理 %d｜完成 %d｜重新上线 %d｜出错 %d｜行程中 %d%n",
+                ordersCreated.get(), passengerBusy.get(), accepted.get(), acceptFailed.get(), rejected.get(),
                 ignored.get(), completed.get(), reOnline.get(), errors.get(), inTrip.get());
     }
 
@@ -658,7 +680,13 @@ public class DriverSimulator {
     }
 
     static JsonNode post(String path, String body) throws Exception {
+        return post(path, body, null);
+    }
+
+    // token 不为空时带上 Authorization: Bearer <token>
+    static JsonNode post(String path, String body, String token) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(BASE_URL + path)).timeout(REQUEST_TIMEOUT);
+        if (token != null) builder.header("Authorization", "Bearer " + token);
         if (body == null) {
             builder.POST(HttpRequest.BodyPublishers.noBody());
         } else {
