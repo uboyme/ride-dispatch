@@ -82,7 +82,8 @@ public class DriverSimulator {
             Math.ceil(PASSENGERS * 1000.0 / ORDER_INTERVAL_MS * (TRIP_MS / 1000.0 + 60) * 1.5)));
     static final List<String> passengerTokens = new ArrayList<>();
     static final AtomicInteger nextPassenger = new AtomicInteger();
-    static final AtomicInteger passengerBusy = new AtomicInteger();   // 轮到的乘客还有进行中的订单（40905），这次跳过
+    static final AtomicInteger passengerBusy = new AtomicInteger();
+    static final Map<Long, String> DRIVER_TOKENS = new ConcurrentHashMap<>();   // 司机 id → 注册时拿到的 token   // 轮到的乘客还有进行中的订单（40905），这次跳过
     static final AtomicInteger accepted = new AtomicInteger();
     static final AtomicInteger acceptFailed = new AtomicInteger();
     static final AtomicInteger rejected = new AtomicInteger();
@@ -161,7 +162,7 @@ public class DriverSimulator {
         try {
             Thread.sleep(RAMP_SECONDS * 1000L * (no - 1) / DRIVER_COUNT);
             driverId = createDriver(no);
-            post("/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+            driverPost(driverId, "/drivers/" + driverId + "/online", location(pos[0], pos[1]));
         } catch (Exception e) {
             reportError("司机 " + no + " 创建或上线失败，放弃这个司机", e);
             return;
@@ -174,7 +175,7 @@ public class DriverSimulator {
     static void reportLocation(long driverId, double[] pos) throws Exception {
         pos[0] += random(-0.0005, 0.0005);
         pos[1] += random(-0.0005, 0.0005);
-        post("/drivers/" + driverId + "/location", location(pos[0], pos[1]));
+        driverPost(driverId, "/drivers/" + driverId + "/location", location(pos[0], pos[1]));
     }
 
     // 收到派给自己的单：按比例接单、拒单或不理（不理就等着超时）
@@ -183,7 +184,7 @@ public class DriverSimulator {
         if (r < ACCEPT_RATE) {
             runTrip(driverId, pos, orderId);
         } else if (r < ACCEPT_RATE + REJECT_RATE) {
-            post("/orders/" + orderId + "/reject?driverId=" + driverId, null);
+            driverPost(driverId, "/orders/" + orderId + "/reject", null);
             rejected.incrementAndGet();
         } else {
             ignored.incrementAndGet();
@@ -200,7 +201,7 @@ public class DriverSimulator {
                 reportLocation(driverId, pos);
 
                 // 看看有没有派给我的新单
-                JsonNode order = get("/drivers/" + driverId + "/current-order").path("data");
+                JsonNode order = driverGet(driverId, "/drivers/" + driverId + "/current-order").path("data");
                 if (order.isObject() && order.path("status").asInt() == 20) {
                     long orderId = order.path("id").asLong();
                     if (orderId != ignoredOrderId) {
@@ -227,9 +228,9 @@ public class DriverSimulator {
 
     // 被系统设为离线（接单超时）就重新上线
     static void checkOnline(long driverId, double[] pos) throws Exception {
-        int status = get("/drivers/" + driverId).path("data").path("status").asInt();
+        int status = driverGet(driverId, "/drivers/" + driverId).path("data").path("status").asInt();
         if (status == 0) {
-            post("/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+            driverPost(driverId, "/drivers/" + driverId + "/online", location(pos[0], pos[1]));
             reOnline.incrementAndGet();
         }
     }
@@ -279,7 +280,8 @@ public class DriverSimulator {
     }
 
     static WebSocket connect(long driverId, BlockingQueue<JsonNode> inbox) throws Exception {
-        URI uri = URI.create(BASE_URL.replaceFirst("^http", "ws") + "/ws/driver?driverId=" + driverId);
+        // 浏览器和大多数 WebSocket 客户端在握手时没法自定义请求头，token 只能放在地址参数里
+        URI uri = URI.create(BASE_URL.replaceFirst("^http", "ws") + "/ws/driver?token=" + DRIVER_TOKENS.get(driverId));
         WebSocket ws = http.newWebSocketBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .buildAsync(uri, new PushListener(inbox))
@@ -291,7 +293,7 @@ public class DriverSimulator {
     // 刚连上时：如果之前被设为离线就重新上线；如果有派给自己、还没处理的单，按新单处理
     static void resync(long driverId, double[] pos) throws Exception {
         checkOnline(driverId, pos);
-        JsonNode order = get("/drivers/" + driverId + "/current-order").path("data");
+        JsonNode order = driverGet(driverId, "/drivers/" + driverId + "/current-order").path("data");
         if (order.isObject() && order.path("status").asInt() == 20) {
             decide(driverId, pos, order.path("id").asLong());
         }
@@ -311,7 +313,7 @@ public class DriverSimulator {
             }
             case "ORDER_TIMEOUT" -> {   // 超时没接，被系统设为离线了：重新上线
                 pushTimeout.incrementAndGet();
-                post("/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+                driverPost(driverId, "/drivers/" + driverId + "/online", location(pos[0], pos[1]));
                 reOnline.incrementAndGet();
             }
             case "ORDER_CANCELLED" -> pushCancelled.incrementAndGet();   // 模拟器不会取消订单，收到了只计数
@@ -346,8 +348,8 @@ public class DriverSimulator {
 
     // 跑完一趟行程：接单 → 出发 → 到达 → 上车 → 完成
     static void runTrip(long driverId, double[] pos, long orderId) throws Exception {
-        String q = "?driverId=" + driverId;
-        JsonNode r = post("/orders/" + orderId + "/accept" + q, null);
+        // 司机是谁由 token 决定，不再带 ?driverId=
+        JsonNode r = driverPost(driverId, "/orders/" + orderId + "/accept", null);
         if (r.path("code").asInt() != 0) {   // 可能刚好超时被改派了
             acceptFailed.incrementAndGet();
             return;
@@ -355,13 +357,13 @@ public class DriverSimulator {
         accepted.incrementAndGet();
         inTrip.incrementAndGet();
         try {
-            post("/orders/" + orderId + "/depart" + q, null);
+            driverPost(driverId, "/orders/" + orderId + "/depart", null);
             driveFor(driverId, pos, TRIP_MS / 4);       // 开车去接乘客
-            post("/orders/" + orderId + "/arrive" + q, null);
+            driverPost(driverId, "/orders/" + orderId + "/arrive", null);
             driveFor(driverId, pos, TRIP_MS / 8);       // 等乘客上车
-            post("/orders/" + orderId + "/pickup" + q, null);
+            driverPost(driverId, "/orders/" + orderId + "/pickup", null);
             driveFor(driverId, pos, TRIP_MS * 5 / 8);   // 行程中
-            post("/orders/" + orderId + "/complete" + q, null);
+            driverPost(driverId, "/orders/" + orderId + "/complete", null);
             completed.incrementAndGet();
         } finally {
             inTrip.decrementAndGet();
@@ -396,7 +398,10 @@ public class DriverSimulator {
                 no, phone, no);
         JsonNode r = post("/drivers", body);
         if (r.path("code").asInt() != 0) throw new IllegalStateException("创建司机失败：" + r);
-        return r.path("data").path("id").asLong();
+        // 注册即登录：返回司机信息和 token，之后这个司机的所有请求都带它
+        long driverId = r.path("data").path("driver").path("id").asLong();
+        DRIVER_TOKENS.put(driverId, r.path("data").path("token").asString());
+        return driverId;
     }
 
     // 乘客：每隔一段时间在中心点附近随机下一单（可以开多个线程，见 -Dpassengers）
@@ -683,6 +688,15 @@ public class DriverSimulator {
         return post(path, body, null);
     }
 
+    // 以某个司机的身份发请求（带上他注册时拿到的 token）
+    static JsonNode driverPost(long driverId, String path, String body) throws Exception {
+        return post(path, body, DRIVER_TOKENS.get(driverId));
+    }
+
+    static JsonNode driverGet(long driverId, String path) throws Exception {
+        return get(path, DRIVER_TOKENS.get(driverId));
+    }
+
     // token 不为空时带上 Authorization: Bearer <token>
     static JsonNode post(String path, String body, String token) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(BASE_URL + path)).timeout(REQUEST_TIMEOUT);
@@ -697,7 +711,13 @@ public class DriverSimulator {
     }
 
     static JsonNode get(String path) throws Exception {
-        return send(HttpRequest.newBuilder(URI.create(BASE_URL + path)).timeout(REQUEST_TIMEOUT).GET().build());
+        return get(path, null);
+    }
+
+    static JsonNode get(String path, String token) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(BASE_URL + path)).timeout(REQUEST_TIMEOUT).GET();
+        if (token != null) builder.header("Authorization", "Bearer " + token);
+        return send(builder.build());
     }
 
     // 发请求并计时：把路径里的数字换成 {id}，同一个接口的请求才能归到一起统计
