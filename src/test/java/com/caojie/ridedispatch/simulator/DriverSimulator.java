@@ -162,7 +162,9 @@ public class DriverSimulator {
         try {
             Thread.sleep(RAMP_SECONDS * 1000L * (no - 1) / DRIVER_COUNT);
             driverId = createDriver(no);
-            driverPost(driverId, "/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+            JsonNode r = driverPost(driverId, "/drivers/" + driverId + "/online", location(pos[0], pos[1]));
+            // 上线失败（比如 token 不对）要当场报出来：否则司机会悄悄不在线，只在后面看到一堆不相干的错误
+            if (r.path("code").asInt() != 0) throw new IllegalStateException("上线失败：" + r);
         } catch (Exception e) {
             reportError("司机 " + no + " 创建或上线失败，放弃这个司机", e);
             return;
@@ -282,10 +284,19 @@ public class DriverSimulator {
     static WebSocket connect(long driverId, BlockingQueue<JsonNode> inbox) throws Exception {
         // 浏览器和大多数 WebSocket 客户端在握手时没法自定义请求头，token 只能放在地址参数里
         URI uri = URI.create(BASE_URL.replaceFirst("^http", "ws") + "/ws/driver?token=" + DRIVER_TOKENS.get(driverId));
-        WebSocket ws = http.newWebSocketBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .buildAsync(uri, new PushListener(inbox))
-                .get(10, TimeUnit.SECONDS);
+        WebSocket ws;
+        try {
+            ws = http.newWebSocketBuilder()
+                    .connectTimeout(Duration.ofSeconds(5))
+                    .buildAsync(uri, new PushListener(inbox))
+                    .get(10, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.ExecutionException e) {
+            // 握手被拒时把服务端返回的状态码报出来（401 = token 不对），只看异常类名看不出原因
+            if (e.getCause() instanceof java.net.http.WebSocketHandshakeException h) {
+                throw new IllegalStateException("WebSocket 握手被拒，HTTP " + h.getResponse().statusCode());
+            }
+            throw e;
+        }
         wsConnects.incrementAndGet();
         return ws;
     }
