@@ -14,7 +14,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-
+// 乘客接口（下单、查看、取消）从 token 取身份；司机接口 D5 ② 再改
 @Tag(name = "订单", description = "下单、接单、行程推进、取消")
 @RestController
 @RequestMapping("/orders")
@@ -35,7 +35,6 @@ public class OrderController {
     public Result<RideOrder> get(CurrentUser user, @PathVariable Long id) {
         return Result.ok(orderService.getForPassenger(id, user.id()));
     }
-
 
     @Operation(summary = "乘客取消订单", description = "待派单、已派单免费；接单 3 分钟后或司机到达后取消收 5 元；行程中不能取消")
     @RequireRole(Role.PASSENGER)

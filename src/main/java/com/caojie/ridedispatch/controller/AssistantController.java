@@ -3,7 +3,6 @@ package com.caojie.ridedispatch.controller;
 import com.caojie.ridedispatch.assistant.AssistantReply;
 import com.caojie.ridedispatch.assistant.AssistantService;
 import com.caojie.ridedispatch.auth.CurrentUser;
-import com.caojie.ridedispatch.auth.PublicApi;
 import com.caojie.ridedispatch.auth.RequireRole;
 import com.caojie.ridedispatch.auth.Role;
 import com.caojie.ridedispatch.common.BizException;
@@ -25,7 +24,7 @@ import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 
-// D5 临时公开：①b 改成从 token 取身份（乘客）
+// 只有乘客能用；乘客是谁由 token 决定，请求里不再传 passengerId
 @RequireRole(Role.PASSENGER)
 @Slf4j
 @Tag(name = "AI 叫车助手", description = "对话叫车：听懂 → 确定地点 → 确认卡 → 下单")
