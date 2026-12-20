@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+// D5 临时公开：①b 改乘客接口、② 改司机接口，从 token 取身份
 @PublicApi
 @Tag(name = "订单", description = "下单、接单、行程推进、取消")
 @RestController

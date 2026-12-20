@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 
+// D5 临时公开：①b 改成从 token 取身份（乘客）
 @PublicApi
 @Slf4j
 @Tag(name = "AI 叫车助手", description = "对话叫车：听懂 → 确定地点 → 确认卡 → 下单")

@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-@PublicApi
+@PublicApi   // 大屏快照：本来就对所有人公开
 @Tag(name = "地图", description = "监控大屏用的实时快照")
 @RestController
 @RequestMapping("/admin/map")

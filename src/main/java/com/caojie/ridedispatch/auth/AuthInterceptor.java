@@ -2,6 +2,7 @@ package com.caojie.ridedispatch.auth;
 
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,11 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // 流式对话（SSE）结束时，Spring 会对同一个请求再分发一次（ASYNC），拦截器会再被调用。
+        // 第一次已经校验过、用户也放进了请求属性，这里直接放行：不重复查 Redis，
+        // 也避免对话进行中 token 恰好被作废时，在响应已经发出去之后才抛 401
+        if (request.getDispatcherType() == DispatcherType.ASYNC) return true;
+
         // 只管我们自己写的接口；Swagger、Actuator、Spring 自带的 /error 不归这里管
         if (!(handler instanceof HandlerMethod hm)
                 || !hm.getBeanType().getPackageName().startsWith(BASE_PACKAGE)) {
