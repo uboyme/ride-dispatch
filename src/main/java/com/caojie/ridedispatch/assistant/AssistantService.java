@@ -241,10 +241,10 @@ public class AssistantService {
                 .filter(c -> c.passengerId() == passengerId)
                 .orElseThrow(() -> new BizException(ErrorCode.CARD_NOT_FOUND));
 
-        CreateOrderRequest req = new CreateOrderRequest(passengerId, card.serviceType(),
+        CreateOrderRequest req = new CreateOrderRequest(card.serviceType(),
                 BigDecimal.valueOf(card.from().lng()), BigDecimal.valueOf(card.from().lat()), card.from().name(),
                 BigDecimal.valueOf(card.to().lng()), BigDecimal.valueOf(card.to().lat()), card.to().name());
-        RideOrder order = orderService.create(req, card.fee(), cardId);
+        RideOrder order = orderService.create(passengerId, req, card.fee(), cardId);
 
         store.clearSession(passengerId);   // 行程开始，下一次对话从头来
         return order;

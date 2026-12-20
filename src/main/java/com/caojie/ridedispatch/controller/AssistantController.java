@@ -2,12 +2,14 @@ package com.caojie.ridedispatch.controller;
 
 import com.caojie.ridedispatch.assistant.AssistantReply;
 import com.caojie.ridedispatch.assistant.AssistantService;
+import com.caojie.ridedispatch.auth.CurrentUser;
 import com.caojie.ridedispatch.auth.PublicApi;
+import com.caojie.ridedispatch.auth.RequireRole;
+import com.caojie.ridedispatch.auth.Role;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.dto.ChatRequest;
-import com.caojie.ridedispatch.dto.ConfirmCardRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,7 +26,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 
 // D5 临时公开：①b 改成从 token 取身份（乘客）
-@PublicApi
+@RequireRole(Role.PASSENGER)
 @Slf4j
 @Tag(name = "AI 叫车助手", description = "对话叫车：听懂 → 确定地点 → 确认卡 → 下单")
 @RestController
@@ -44,15 +46,15 @@ public class AssistantController {
 
     @Operation(summary = "对话", description = "打字传 text，点候选传 choiceIndex。起点终点都确定后返回确认卡")
     @PostMapping("/chat")
-    public Result<AssistantReply> chat(@Valid @RequestBody ChatRequest req) {
+    public Result<AssistantReply> chat(CurrentUser user, @Valid @RequestBody ChatRequest req) {
         checkTextOrChoice(req);
-        return Result.ok(assistantService.chat(req.passengerId(), req.text(), req.choiceIndex()));
+        return Result.ok(assistantService.chat(user.id(), req.text(), req.choiceIndex()));
     }
 
     @Operation(summary = "对话（流式）",
             description = "SSE：先推若干 stage 事件（进展），最后推一个 reply 事件（和 /chat 的 data 相同）；出错推 error 事件")
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter chatStream(@Valid @RequestBody ChatRequest req, HttpServletResponse response) {
+    public SseEmitter chatStream(CurrentUser user, @Valid @RequestBody ChatRequest req, HttpServletResponse response) {
         checkTextOrChoice(req);
         // 告诉 Nginx 不要缓冲这个响应：不然它会攒够一批才转发，进展事件就失去了意义
         response.setHeader("X-Accel-Buffering", "no");
@@ -61,13 +63,13 @@ public class AssistantController {
         try {
             assistantExecutor.execute(() -> {
                 try {
-                    AssistantReply reply = assistantService.chat(req.passengerId(), req.text(), req.choiceIndex(),
+                    AssistantReply reply = assistantService.chat(user.id(), req.text(), req.choiceIndex(),
                             text -> send(emitter, "stage", Map.of("text", text)));
                     send(emitter, "reply", reply);
                 } catch (BizException e) {
                     send(emitter, "error", Map.of("code", e.getErrorCode().getCode(), "message", e.getMessage()));
                 } catch (Exception e) {
-                    log.error("流式对话失败 passengerId={}", req.passengerId(), e);
+                    log.error("流式对话失败 passengerId={}", user.id(), e);
                     send(emitter, "error", Map.of("code", ErrorCode.SYSTEM_ERROR.getCode(),
                             "message", ErrorCode.SYSTEM_ERROR.getMessage()));
                 } finally {
@@ -101,7 +103,7 @@ public class AssistantController {
 
     @Operation(summary = "确认叫车", description = "用确认卡里的起终点和预估价下单。卡 5 分钟过期，只能由卡的主人确认")
     @PostMapping("/cards/{cardId}/confirm")
-    public Result<RideOrder> confirm(@PathVariable String cardId, @Valid @RequestBody ConfirmCardRequest req) {
-        return Result.ok(assistantService.confirm(req.passengerId(), cardId));
+    public Result<RideOrder> confirm(CurrentUser user, @PathVariable String cardId) {
+        return Result.ok(assistantService.confirm(user.id(), cardId));
     }
 }
