@@ -1,8 +1,11 @@
 package com.caojie.ridedispatch.controller;
 
-import com.caojie.ridedispatch.auth.PublicApi;
+import com.caojie.ridedispatch.auth.*;
+import com.caojie.ridedispatch.common.BizException;
+import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.dto.CreateDriverRequest;
+import com.caojie.ridedispatch.dto.DriverRegisterResponse;
 import com.caojie.ridedispatch.dto.LocationRequest;
 import com.caojie.ridedispatch.entity.Driver;
 import com.caojie.ridedispatch.entity.RideOrder;
@@ -15,8 +18,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-// D5 临时公开：② 改成从 token 取身份（司机）
-@PublicApi
+// 司机接口：只有司机能调，路径里的司机 id 必须是 token 里的那个（注册除外）
+@RequireRole(Role.DRIVER)
 @Tag(name = "司机", description = "司机注册、上下线、位置上报")
 @RestController
 @RequestMapping("/drivers")
@@ -24,43 +27,60 @@ import org.springframework.web.bind.annotation.*;
 public class DriverController {
     private final DriverService driverService;
     private final OrderService orderService;
+    private final TokenStore tokenStore;
 
     @Operation(summary = "新增司机", description = "新司机默认离线，需要调用上线接口才能接单")
+    @PublicApi
     @PostMapping
-    public Result<Driver> create(@Valid @RequestBody CreateDriverRequest req) {
-        return Result.ok(driverService.create(req));
+    public Result<DriverRegisterResponse> create(@Valid @RequestBody CreateDriverRequest req) {
+        Driver driver = driverService.create(req);
+        String token = tokenStore.issue(new CurrentUser(Role.DRIVER, driver.getId()));
+        return Result.ok(new DriverRegisterResponse(driver, token));
     }
 
     @Operation(summary = "查询司机")
     @GetMapping("/{id}")
-    public Result<Driver> get(@PathVariable Long id) {
+    public Result<Driver> get(CurrentUser user, @PathVariable Long id) {
+        requireSelf(user, id);
         return Result.ok(driverService.get(id));
     }
 
     @Operation(summary = "司机上线", description = "离线 → 空闲，并加入附近司机的搜索范围")
     @PostMapping("/{id}/online")
-    public Result<Void> online(@PathVariable Long id, @Valid @RequestBody LocationRequest req) {
+    public Result<Void> online(CurrentUser user, @PathVariable Long id, @Valid @RequestBody LocationRequest req) {
+        requireSelf(user, id);
         driverService.online(id, req.lng(), req.lat());
         return Result.ok();
     }
 
     @Operation(summary = "上报位置", description = "建议每 3 秒调用一次；只有空闲司机的位置会被写入")
     @PostMapping("/{id}/location")
-    public Result<Void> location(@PathVariable Long id, @Valid @RequestBody LocationRequest req) {
+    public Result<Void> location(CurrentUser user, @PathVariable Long id, @Valid @RequestBody LocationRequest req) {
+        requireSelf(user, id);
         driverService.reportLocation(id, req.lng(), req.lat());
         return Result.ok();
     }
 
     @Operation(summary = "司机下线", description = "只有空闲状态才能下线")
     @PostMapping("/{id}/offline")
-    public Result<Void> offline(@PathVariable Long id) {
+    public Result<Void> offline(CurrentUser user, @PathVariable Long id) {
+        requireSelf(user, id);
         driverService.offline(id);
         return Result.ok();
     }
 
     @Operation(summary = "查询司机当前订单", description = "司机端轮询调用；没有进行中的订单时 data 为 null")
     @GetMapping("/{id}/current-order")
-    public Result<RideOrder> currentOrder(@Parameter(description = "司机 ID", example = "1") @PathVariable Long id) {
+    public Result<RideOrder> currentOrder(CurrentUser user, @Parameter(description = "司机 ID", example = "1") @PathVariable Long id) {
+        requireSelf(user, id);
         return Result.ok(orderService.currentOrderOfDriver(id));
+    }
+
+    // 路径里的 id 是"我自称是谁"，必须和 token 里的司机一致，否则就是冒充别的司机。
+    // 和查订单不同（那里的 id 是"要找的东西"，别人的当作不存在），这里直接拒绝
+    private static void requireSelf(CurrentUser user, Long id) {
+        if (user.id() != id) {
+            throw new BizException(ErrorCode.FORBIDDEN, "只能操作自己的司机账号");
+        }
     }
 }

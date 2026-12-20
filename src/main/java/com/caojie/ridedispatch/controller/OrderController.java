@@ -43,51 +43,51 @@ public class OrderController {
         return Result.ok(orderService.cancel(id, user.id()));
     }
 
-    @PublicApi   // D5 临时公开：② 改成从 token 取司机身份
     @Operation(summary = "司机接单", description = "只有被派到这一单的司机才能接单；派单后 15 秒内不接单，订单会被改派")
+    @RequireRole(Role.DRIVER)
     @PostMapping("/{id}/accept")
-    public Result<Void> accept(@PathVariable Long id, @RequestParam Long driverId) {
-        orderService.accept(id, driverId);
+    public Result<Void> accept(CurrentUser user, @PathVariable Long id) {
+        orderService.accept(id, user.id());
         return Result.ok();
     }
 
-    @PublicApi   // D5 临时公开：② 改成从 token 取司机身份
     @Operation(summary = "司机拒单", description = "订单退回待派单并重新派单，拒单的司机不会再收到这一单")
+    @RequireRole(Role.DRIVER)
     @PostMapping("/{id}/reject")
-    public Result<Void> reject(@PathVariable Long id, @RequestParam Long driverId) {
-        orderService.reject(id, driverId);
+    public Result<Void> reject(CurrentUser user, @PathVariable Long id) {
+        orderService.reject(id, user.id());
         return Result.ok();
     }
 
-    @PublicApi   // D5 临时公开：② 改成从 token 取司机身份
     @Operation(summary = "出发去接乘客", description = "已接单 → 接驾中")
+    @RequireRole(Role.DRIVER)
     @PostMapping("/{id}/depart")
-    public Result<Void> depart(@PathVariable Long id, @RequestParam Long driverId) {
-        orderService.depart(id, driverId);
+    public Result<Void> depart(CurrentUser user, @PathVariable Long id) {
+        orderService.depart(id, user.id());
         return Result.ok();
     }
 
-    @PublicApi   // D5 临时公开：② 改成从 token 取司机身份
     @Operation(summary = "到达上车点", description = "接驾中 → 司机已到达")
+    @RequireRole(Role.DRIVER)
     @PostMapping("/{id}/arrive")
-    public Result<Void> arrive(@PathVariable Long id, @RequestParam Long driverId) {
-        orderService.arrive(id, driverId);
+    public Result<Void> arrive(CurrentUser user, @PathVariable Long id) {
+        orderService.arrive(id, user.id());
         return Result.ok();
     }
 
-    @PublicApi   // D5 临时公开：② 改成从 token 取司机身份
     @Operation(summary = "乘客上车", description = "司机已到达 → 行程中")
+    @RequireRole(Role.DRIVER)
     @PostMapping("/{id}/pickup")
-    public Result<Void> pickUp(@PathVariable Long id, @RequestParam Long driverId) {
-        orderService.pickUp(id, driverId);
+    public Result<Void> pickUp(CurrentUser user, @PathVariable Long id) {
+        orderService.pickUp(id, user.id());
         return Result.ok();
     }
 
-    @PublicApi   // D5 临时公开：② 改成从 token 取司机身份
     @Operation(summary = "完成行程", description = "行程中 → 已完成，司机恢复空闲")
+    @RequireRole(Role.DRIVER)
     @PostMapping("/{id}/complete")
-    public Result<Void> complete(@PathVariable Long id, @RequestParam Long driverId) {
-        orderService.complete(id, driverId);
+    public Result<Void> complete(CurrentUser user, @PathVariable Long id) {
+        orderService.complete(id, user.id());
         return Result.ok();
     }
 

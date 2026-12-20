@@ -8,13 +8,12 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
-import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-// 司机连接：ws://主机:8080/ws/driver?driverId=1
+// 司机连接：ws://主机:8080/ws/driver?token=xxx（握手时由 DriverHandshakeInterceptor 验证）
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -25,9 +24,9 @@ public class DriverWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
-        Long driverId = parseDriverId(session);
+        Long driverId = (Long) session.getAttributes().get(DriverHandshakeInterceptor.DRIVER_ID);
         if (driverId == null) {
-            session.close(CloseStatus.BAD_DATA);
+            session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
         session.getAttributes().put("driverId", driverId);
@@ -61,13 +60,4 @@ public class DriverWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    private Long parseDriverId(WebSocketSession session) {
-        if (session.getUri() == null) return null;
-        String value = UriComponentsBuilder.fromUri(session.getUri()).build().getQueryParams().getFirst("driverId");
-        try {
-            return value == null ? null : Long.valueOf(value);
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
 }
