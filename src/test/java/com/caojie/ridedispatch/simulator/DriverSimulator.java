@@ -186,7 +186,8 @@ public class DriverSimulator {
         if (r < ACCEPT_RATE) {
             runTrip(driverId, pos, orderId);
         } else if (r < ACCEPT_RATE + REJECT_RATE) {
-            driverPost(driverId, "/orders/" + orderId + "/reject", null);
+            JsonNode r = driverPost(driverId, "/orders/" + orderId + "/reject", null);
+            if (r.path("code").asInt() != 0) throw new IllegalStateException("拒单失败：" + r);
             rejected.incrementAndGet();
         } else {
             ignored.incrementAndGet();
@@ -357,6 +358,13 @@ public class DriverSimulator {
         }
     }
 
+    // 行程推进的一步（出发、到达、上车、完成）：失败就抛出去，这一趟算出错，
+    // 不能当成"完成"：否则服务端的订单其实卡在半路，模拟器的统计却显示一切正常
+    static void tripStep(long driverId, long orderId, String step) throws Exception {
+        JsonNode r = driverPost(driverId, "/orders/" + orderId + "/" + step, null);
+        if (r.path("code").asInt() != 0) throw new IllegalStateException(step + " 失败：" + r);
+    }
+
     // 跑完一趟行程：接单 → 出发 → 到达 → 上车 → 完成
     static void runTrip(long driverId, double[] pos, long orderId) throws Exception {
         // 司机是谁由 token 决定，不再带 ?driverId=
@@ -368,13 +376,13 @@ public class DriverSimulator {
         accepted.incrementAndGet();
         inTrip.incrementAndGet();
         try {
-            driverPost(driverId, "/orders/" + orderId + "/depart", null);
+            tripStep(driverId, orderId, "depart");
             driveFor(driverId, pos, TRIP_MS / 4);       // 开车去接乘客
-            driverPost(driverId, "/orders/" + orderId + "/arrive", null);
+            tripStep(driverId, orderId, "arrive");
             driveFor(driverId, pos, TRIP_MS / 8);       // 等乘客上车
-            driverPost(driverId, "/orders/" + orderId + "/pickup", null);
+            tripStep(driverId, orderId, "pickup");
             driveFor(driverId, pos, TRIP_MS * 5 / 8);   // 行程中
-            driverPost(driverId, "/orders/" + orderId + "/complete", null);
+            tripStep(driverId, orderId, "complete");
             completed.incrementAndGet();
         } finally {
             inTrip.decrementAndGet();
