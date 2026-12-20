@@ -186,8 +186,8 @@ public class DriverSimulator {
         if (r < ACCEPT_RATE) {
             runTrip(driverId, pos, orderId);
         } else if (r < ACCEPT_RATE + REJECT_RATE) {
-            JsonNode r = driverPost(driverId, "/orders/" + orderId + "/reject", null);
-            if (r.path("code").asInt() != 0) throw new IllegalStateException("拒单失败：" + r);
+            JsonNode res = driverPost(driverId, "/orders/" + orderId + "/reject", null);
+            if (res.path("code").asInt() != 0) throw new IllegalStateException("拒单失败：" + res);
             rejected.incrementAndGet();
         } else {
             ignored.incrementAndGet();
