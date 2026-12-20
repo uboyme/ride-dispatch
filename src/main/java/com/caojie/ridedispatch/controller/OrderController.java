@@ -1,7 +1,6 @@
 package com.caojie.ridedispatch.controller;
 
 import com.caojie.ridedispatch.auth.CurrentUser;
-import com.caojie.ridedispatch.auth.PublicApi;
 import com.caojie.ridedispatch.auth.RequireRole;
 import com.caojie.ridedispatch.auth.Role;
 import com.caojie.ridedispatch.common.Result;
@@ -14,7 +13,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-// 乘客接口（下单、查看、取消）从 token 取身份；司机接口 D5 ② 再改
+// 乘客接口（下单、查看、取消）和司机接口（接单、拒单、行程推进）都从 token 取身份，请求里不再传 passengerId / driverId
 @Tag(name = "订单", description = "下单、接单、行程推进、取消")
 @RestController
 @RequestMapping("/orders")

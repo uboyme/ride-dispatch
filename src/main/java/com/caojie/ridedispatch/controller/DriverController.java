@@ -29,7 +29,8 @@ public class DriverController {
     private final OrderService orderService;
     private final TokenStore tokenStore;
 
-    @Operation(summary = "新增司机", description = "新司机默认离线，需要调用上线接口才能接单")
+    // 注册时还没有 token，所以单独标成公开：方法上的声明优先于类上的
+    @Operation(summary = "司机注册", description = "新司机默认离线，需要调用上线接口才能接单。注册即登录：返回司机信息和 token")
     @PublicApi
     @PostMapping
     public Result<DriverRegisterResponse> create(@Valid @RequestBody CreateDriverRequest req) {
@@ -38,7 +39,7 @@ public class DriverController {
         return Result.ok(new DriverRegisterResponse(driver, token));
     }
 
-    @Operation(summary = "查询司机")
+    @Operation(summary = "查询司机", description = "只能查自己")
     @GetMapping("/{id}")
     public Result<Driver> get(CurrentUser user, @PathVariable Long id) {
         requireSelf(user, id);
