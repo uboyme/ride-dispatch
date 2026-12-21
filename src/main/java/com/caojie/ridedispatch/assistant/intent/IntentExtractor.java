@@ -10,8 +10,8 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Component;
 
-@Slf4j
 // 把乘客的一句话变成 RideIntent。只做"听懂"，不查地图、不下单
+@Slf4j
 @Component
 public class IntentExtractor {
 
