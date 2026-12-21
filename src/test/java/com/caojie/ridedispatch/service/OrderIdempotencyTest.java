@@ -32,14 +32,14 @@ class OrderIdempotencyTest {
     @Autowired private RideOrderMapper orderMapper;
 
     // 起终点放在上海：附近没有模拟司机，订单会停在待派单，不会真的占用某个司机
-    private final CreateOrderRequest req = new CreateOrderRequest(PASSENGER, ServiceType.EXPRESS,
+    private final CreateOrderRequest req = new CreateOrderRequest(ServiceType.EXPRESS,
             new BigDecimal("121.473701"), new BigDecimal("31.230416"), "测试起点",
             new BigDecimal("121.499718"), new BigDecimal("31.239703"), "测试终点");
 
     @Test
     void repeatedRequestReturnsSameOrder() {
-        RideOrder first = orderService.create(req, new BigDecimal("38"), REQUEST_ID);
-        RideOrder second = orderService.create(req, new BigDecimal("38"), REQUEST_ID);
+        RideOrder first = orderService.create(PASSENGER, req, new BigDecimal("38"), REQUEST_ID);
+        RideOrder second = orderService.create(PASSENGER, req, new BigDecimal("38"), REQUEST_ID);
         assertThat(second.getId()).isEqualTo(first.getId());
         assertThat(countByRequestId()).isEqualTo(1);
     }
@@ -53,7 +53,7 @@ class OrderIdempotencyTest {
         for (int i = 0; i < n; i++) {
             results.add(pool.submit(() -> {
                 start.await();   // 所有线程都在这里等，同一时刻放行，尽量制造真实的并发冲突
-                return orderService.create(req, new BigDecimal("38"), REQUEST_ID).getId();
+                return orderService.create(PASSENGER, req, new BigDecimal("38"), REQUEST_ID).getId();
             }));
         }
         start.countDown();

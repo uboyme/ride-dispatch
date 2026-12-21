@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.config;
 
+import com.caojie.ridedispatch.push.DriverHandshakeInterceptor;
 import com.caojie.ridedispatch.push.DriverWebSocketHandler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.tomcat.TomcatConnectorCustomizer;
@@ -15,10 +16,11 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketConfigurer {
     private final DriverWebSocketHandler driverHandler;
+    private final DriverHandshakeInterceptor driverHandshakeInterceptor;
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(driverHandler, "/ws/driver");
+        registry.addHandler(driverHandler, "/ws/driver").addInterceptors(driverHandshakeInterceptor);
     }
 
     // Tomcat 默认给每条连接预分配两块 8192 的接收缓冲区（文本 16KB + 二进制 8KB），连接空闲时也一直占着。

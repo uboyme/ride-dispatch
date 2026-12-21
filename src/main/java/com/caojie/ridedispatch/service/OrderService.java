@@ -33,27 +33,27 @@ public class OrderService {
     private final ApplicationEventPublisher eventPublisher;
 
     // 普通下单接口：暂时没有预估价（以后把计价挪到这一层统一算）
-    public RideOrder create(CreateOrderRequest req) {
-        return create(req, null, null);
+    public RideOrder create(long passengerId, CreateOrderRequest req) {
+        return create(passengerId, req, null, null);
     }
 
     // 乘客下单：创建订单，然后立刻派单
     // 不加事务：订单先落库，派单失败时订单停在待派单，由定时任务重试
     // requestId 是幂等键（可以为空）：同一乘客带同一个键重复下单，只生成一单，之后都返回那一单
-    public RideOrder create(CreateOrderRequest req, BigDecimal estimatedFee, String requestId) {
+    public RideOrder create(long passengerId, CreateOrderRequest req, BigDecimal estimatedFee, String requestId) {
         // 幂等：这个请求已经下过单（重复点击、超时重试），直接返回那一单，不再派单
-        RideOrder existing = findByRequestId(req.passengerId(), requestId);
+        RideOrder existing = findByRequestId(passengerId, requestId);
         if (existing != null) return existing;
 
         // 先查再插：这个乘客有没有还没结束的订单
         boolean hasOngoing = orderMapper.exists(new LambdaQueryWrapper<RideOrder>()
-                .eq(RideOrder::getPassengerId, req.passengerId())
+                .eq(RideOrder::getPassengerId, passengerId)
                 .notIn(RideOrder::getStatus, OrderStatus.COMPLETED, OrderStatus.CANCELLED));
         // 不能直接报错：同一个请求并发提交时，别的线程可能刚刚插入成功，查到的"进行中订单"就是自己这个请求的
-        if (hasOngoing) return existingOrThrow(req.passengerId(), requestId);
+        if (hasOngoing) return existingOrThrow(passengerId, requestId);
 
         RideOrder order = new RideOrder();
-        order.setPassengerId(req.passengerId());
+        order.setPassengerId(passengerId);
         order.setRequestId(requestId);
         order.setServiceType(req.serviceType());
         order.setStartLng(req.startLng());
@@ -69,7 +69,7 @@ public class OrderService {
         } catch (DuplicateKeyException e) {
             // 两种可能：同一个请求并发提交，撞了 uk_passenger_request；
             // 或者乘客有别的进行中订单，撞了 uk_ongoing_passenger。查一下幂等键就能分清
-            return existingOrThrow(req.passengerId(), requestId);
+            return existingOrThrow(passengerId, requestId);
         }
 
         // 调用另一个 Bean 的方法，经过 Spring 代理，dispatch 上的事务才会生效
@@ -284,4 +284,13 @@ public class OrderService {
         return BigDecimal.ZERO;
     }
 
+    // 乘客查自己的订单。别人的订单当作不存在：订单 id 是自增的，
+    // 如果返回"无权限"，等于告诉对方"这个 id 的订单确实存在"，挨个试就能摸清所有订单（水平越权）
+    public RideOrder getForPassenger(Long orderId, long passengerId) {
+        RideOrder order = orderMapper.selectById(orderId);
+        if (order == null || order.getPassengerId() != passengerId) {
+            throw new BizException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        return order;
+    }
 }

@@ -7,8 +7,6 @@ import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 
 public record CreateOrderRequest(
-        @Schema(description = "乘客 ID", example = "1001")
-        @NotNull(message = "不能为空") Long passengerId,
         @Schema(description = "服务类型：1 快车，2 专车", example = "1")
         @NotNull(message = "不能为空") ServiceType serviceType,
         @Schema(description = "起点经度", example = "116.400")
