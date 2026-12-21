@@ -1,6 +1,9 @@
 package com.caojie.ridedispatch.assistant.intent;
 
 import com.caojie.ridedispatch.assistant.session.Session;
+import com.caojie.ridedispatch.common.BizException;
+import com.caojie.ridedispatch.common.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ResponseEntity;
 import org.springframework.ai.chat.metadata.Usage;
@@ -8,6 +11,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Component;
 
 // 把乘客的一句话变成 RideIntent。只做"听懂"，不查地图、不下单
+@Slf4j
 @Component
 public class IntentExtractor {
 
@@ -48,10 +52,18 @@ public class IntentExtractor {
     public Extraction extract(String userText, Session session) {
         String input = IntentContext.render(session, userText);
         long t0 = System.nanoTime();
-        ResponseEntity<ChatResponse, RideIntent> r = chatClient.prompt()
-                .user(input)
-                .call()
-                .responseEntity(RideIntent.class);
+        ResponseEntity<ChatResponse, RideIntent> r;
+        try {
+            r = chatClient.prompt()
+                    .user(input)
+                    .call()
+                    .responseEntity(RideIntent.class);
+        } catch (RuntimeException e) {
+            // 超时（已按配置重试过）、限流、服务端错误、返回的不是合法 JSON……都归为"助手暂时不可用"：
+            // 乘客看到能理解的提示，追踪表里也能和代码 bug（50000）区分开
+            log.warn("调用大模型失败，耗时 {} ms：{}", (System.nanoTime() - t0) / 1_000_000, e.toString());
+            throw new BizException(ErrorCode.LLM_UNAVAILABLE);
+        }
         long ms = (System.nanoTime() - t0) / 1_000_000;
 
         Usage usage = r.response() == null ? null : r.response().getMetadata().getUsage();
