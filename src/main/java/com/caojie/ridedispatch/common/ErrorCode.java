@@ -25,6 +25,7 @@ public enum ErrorCode {
     UNSUPPORTED_MEDIA_TYPE(41500, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "请求体必须是 JSON 格式"),
     MAP_SERVICE_UNAVAILABLE(50301, HttpStatus.SERVICE_UNAVAILABLE, "地图服务暂时不可用"),
     ASSISTANT_BUSY(50302, HttpStatus.SERVICE_UNAVAILABLE, "叫车助手有点忙，请稍后再试"),
+    LLM_UNAVAILABLE(50303, HttpStatus.SERVICE_UNAVAILABLE, "助手暂时没法理解你的话，请稍后再试，或者直接在下单页叫车"),
 
     SYSTEM_ERROR(50000, HttpStatus.INTERNAL_SERVER_ERROR, "系统繁忙，请稍后重试");
 

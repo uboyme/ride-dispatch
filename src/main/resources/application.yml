@@ -39,6 +39,11 @@ spring:
       base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
       chat:
         model: qwen-plus
+        # 超时和重试按整轮对话的时间预算定（流式对话 30 秒断开）：
+        # 实测 P95 约 1.4 秒，8 秒足够；重试 1 次应对偶尔的抖动，再多只会让乘客干等。
+        # 默认是 60 秒、重试 3 次，模型一卡就是 4 分钟，助手线程池会被拖垮
+        timeout: 8s
+        max-retries: 1
 
 mybatis-plus:
   configuration:
@@ -91,7 +96,8 @@ management:
 amap:
   web-key: ${AMAP_WEB_KEY:}
   city: 北京
-  timeout: 3s
+  # 实测 100～260 ms；一轮对话最多查约 4 次，2 秒 × 4 = 8 秒，加上模型最坏 17 秒，在流式对话的 30 秒以内
+  timeout: 2s
 
 # 预估价参数（简化版：直线距离 × 绕路系数，不含时长费和高峰溢价）
 fare:
