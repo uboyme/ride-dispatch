@@ -6,6 +6,7 @@ import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
 import com.caojie.ridedispatch.assistant.intent.Intent;
 import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.assistant.intent.RideIntent;
+import com.caojie.ridedispatch.assistant.place.PersonalPlace;
 import com.caojie.ridedispatch.assistant.place.PlaceResolver;
 import com.caojie.ridedispatch.assistant.place.Resolution;
 import com.caojie.ridedispatch.assistant.place.Resolution.NeedChoice;
@@ -143,9 +144,10 @@ public class AssistantService {
             return Step.reply(s, AssistantReply.text(notSupportedYet(Intent.OTHER)), TraceOutcome.NOT_SUPPORTED);
         }
 
-        // 模型偶尔会把"我这里"当成地名填进来，代码兜底：当作没说。下面只用 from、to，不再直接用 intent.from()/to()
-        String from = SelfLocation.matches(intent.from()) ? null : intent.from();
-        String to = SelfLocation.matches(intent.to()) ? null : intent.to();
+        // 模型偶尔会把"我这里""公司"这类说法当成地名填进来，代码兜底：当作没说。
+        // 下面只用 from、to，不再直接用 intent.from()/to()
+        String from = searchable(intent.from());
+        String to = searchable(intent.to());
 
         // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
         if (s.choosingFor() != null && intent.choice() != null) {
@@ -172,6 +174,11 @@ public class AssistantService {
             s = st.session();
         }
         return Step.next(s);
+    }
+
+    // 能不能拿去高德搜："我这里"（自己所在的位置）和"家、公司"（系统没存地址）都不行，返回 null 当作没说
+    private static String searchable(String words) {
+        return SelfLocation.matches(words) || PersonalPlace.matches(words) ? null : words;
     }
 
     // 把乘客说的一个地名变成确定的地点；sealed 让三种结局都必须处理
