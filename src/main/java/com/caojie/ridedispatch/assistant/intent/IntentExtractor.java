@@ -124,8 +124,9 @@ public class IntentExtractor {
                 log.warn("模型输出无法解析，耗时 {} ms：{}", elapsed / 1_000_000, e.toString());
                 throw new BizException(ErrorCode.LLM_BAD_OUTPUT);
             }
-            // 超时（已按配置重试过）、限流、服务端错误、欠费……都归为"助手暂时不可用"：
-            // （原来这里的注释保留）
+            // 超时（已按配置重试过）、限流、服务端错误、欠费、服务返回坏数据……都归为"助手暂时不可用"：
+            // 乘客看到能理解的提示，追踪表里也能和代码 bug（50000）区分开。
+            // 同时告诉熔断器这次失败了：失败率够高就会跳闸
             llmCircuitBreaker.onError(elapsed, TimeUnit.NANOSECONDS, e);
             log.warn("调用大模型失败，耗时 {} ms：{}", elapsed / 1_000_000, e.toString());
             throw new BizException(ErrorCode.LLM_UNAVAILABLE);
@@ -148,7 +149,10 @@ public class IntentExtractor {
     // 是不是"模型回了话，但内容解析不了"：异常链里有 Jackson 3 的异常。
     // 实验看到：回 "2"、回 {"answer":2} 都抛 tools.jackson 的 MismatchedInputException；
     // 用父类 JacksonException，回一段纯文字（JSON 语法都不对）的情况也算进来。
-    // 网络、超时、限流这些错误来自 OpenAI SDK，异常链里没有 tools.jackson 的异常（LlmBadOutputTest 验证）
+    // 网络、超时、限流这些错误来自 OpenAI SDK，异常链里没有 tools.jackson 的异常：服务返回坏数据时
+    // 抛的是 com.openai.errors.OpenAIInvalidDataException（LlmBadOutputTest 两面都验证）。
+    // 注意项目里有两个 JacksonException：这里必须是新版 tools.jackson 的；OpenAI SDK 内部用旧版 com.fasterxml，
+    // import 成旧版的话判断条件会整个反过来（踩过一次：两个用例一起红，方向正好相反）
     private static boolean isBadOutput(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof JacksonException) {

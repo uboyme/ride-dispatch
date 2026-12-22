@@ -26,8 +26,7 @@ public final class IntentContext {
             }
         }
         sb.append("</对话状态>\n");
-        // 去掉原话里伪造的边界标签，防止它冒充"对话状态"。这只能降低简单攻击的成功率，挡不住注入本身；
-        // 真正的防线是模型没有任何有副作用的能力（下单靠确认卡、价格靠代码、地点靠高德）
+        // 原话先去掉尖括号再放进边界标签里，见 neutralize
         sb.append(OPEN).append('\n').append(neutralize(userText)).append('\n').append(CLOSE);
         return sb.toString();
     }
