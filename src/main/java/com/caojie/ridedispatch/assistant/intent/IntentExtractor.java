@@ -6,6 +6,7 @@ import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ResponseEntity;
@@ -51,17 +52,19 @@ public class IntentExtractor {
     private final AssistantProperties assistantProps;
     // 舱壁：同时最多几个请求在等模型。公平模式：等待的请求按先来后到拿名额
     private final Semaphore llmPermits;
+    private final CircuitBreaker llmCircuitBreaker;
 
     // 一次理解的结果：意图，加上给 trace 用的信息（版本、实际发给模型的内容、耗时、token）
     public record Extraction(RideIntent intent, String promptVersion, String modelInput,
                              long modelMs, Integer promptTokens, Integer completionTokens) {}
 
-    public IntentExtractor(ChatClient.Builder builder, DailyQuota dailyQuota, RideDispatchProperties props, AssistantProperties assistantProps) {
+    public IntentExtractor(ChatClient.Builder builder, DailyQuota dailyQuota, RideDispatchProperties props, AssistantProperties assistantProps, CircuitBreaker llmCircuitBreaker) {
         this.chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
         this.dailyQuota = dailyQuota;
         this.props = props;
         this.assistantProps = assistantProps;
         this.llmPermits = new Semaphore(assistantProps.llmMaxConcurrent(), true);
+        this.llmCircuitBreaker = llmCircuitBreaker;
     }
 
     public Extraction extract(String userText, Session session) {
@@ -69,11 +72,6 @@ public class IntentExtractor {
         // 写进 try 的话，每次"没拿到"都会多还一个名额，上限会越用越大，最后等于没限
         acquirePermit();
         try {
-            // 每日上限放在拿到名额之后：因为"忙"被拒的请求根本没调模型，不该占当天的名额。
-            // 仍然要在 callModel 的 try 外面（见第①步：否则会被改成 50303）
-            if (!dailyQuota.tryConsume("llm-calls", props.rateLimit().dailyLlmCalls())) {
-                throw new BizException(ErrorCode.DAILY_QUOTA_EXCEEDED);
-            }
             return callModel(userText, session);
         } finally {
             llmPermits.release();
@@ -96,6 +94,19 @@ public class IntentExtractor {
 
     private Extraction callModel(String userText, Session session) {
         String input = IntentContext.render(session, userText);
+
+        // 熔断打开：模型最近大面积失败，直接快速失败。不白等 17 秒，也不占每日名额
+        if (!llmCircuitBreaker.tryAcquirePermission()) {
+            throw new BizException(ErrorCode.LLM_CIRCUIT_OPEN);
+        }
+        // 每日上限仍然在调模型的 try 外面（见第①步）
+        if (!dailyQuota.tryConsume("llm-calls", props.rateLimit().dailyLlmCalls())) {
+            // 拿了熔断器的许可却没调模型，要还回去：半开时只放 2 个试探请求，
+            // 不还的话许可被白白占掉，熔断器会一直卡在半开
+            llmCircuitBreaker.releasePermission();
+            throw new BizException(ErrorCode.DAILY_QUOTA_EXCEEDED);
+        }
+
         long t0 = System.nanoTime();
         ResponseEntity<ChatResponse, RideIntent> r;
         try {
@@ -104,12 +115,15 @@ public class IntentExtractor {
                     .call()
                     .responseEntity(RideIntent.class);
         } catch (RuntimeException e) {
-            // 超时（已按配置重试过）、限流、服务端错误、返回的不是合法 JSON……都归为"助手暂时不可用"：
-            // 乘客看到能理解的提示，追踪表里也能和代码 bug（50000）区分开
-            log.warn("调用大模型失败，耗时 {} ms：{}", (System.nanoTime() - t0) / 1_000_000, e.toString());
+            long elapsed = System.nanoTime() - t0;
+            // 告诉熔断器这次失败了：失败率够高就会跳闸
+            llmCircuitBreaker.onError(elapsed, TimeUnit.NANOSECONDS, e);
+            log.warn("调用大模型失败，耗时 {} ms：{}", elapsed / 1_000_000, e.toString());
             throw new BizException(ErrorCode.LLM_UNAVAILABLE);
         }
-        long ms = (System.nanoTime() - t0) / 1_000_000;
+        long elapsed = System.nanoTime() - t0;
+        llmCircuitBreaker.onSuccess(elapsed, TimeUnit.NANOSECONDS);
+        long ms = elapsed / 1_000_000;
 
         Usage usage = r.response() == null ? null : r.response().getMetadata().getUsage();
         return new Extraction(r.entity(), PROMPT_VERSION, input, ms,

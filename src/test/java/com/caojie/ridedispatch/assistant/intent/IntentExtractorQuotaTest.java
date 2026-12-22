@@ -1,10 +1,12 @@
 package com.caojie.ridedispatch.assistant.intent;
 
 import com.caojie.ridedispatch.assistant.AssistantProperties;
+import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 
@@ -41,11 +43,11 @@ class IntentExtractorQuotaTest {
                 new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30, rateLimit);
 
         IntentExtractor extractor = new IntentExtractor(builder, quota, props,
-                new AssistantProperties(8, Duration.ofSeconds(2)));
+                new AssistantProperties(8, Duration.ofSeconds(2)), CircuitBreaker.ofDefaults("test"));
 
         // session 传 null：配额检查在调模型之前（只排在拿并发名额之后），根本走不到用 session 的地方。
         // 如果这里报了空指针，说明检查被挪到了拼模型输入之后
-        assertThatThrownBy(() -> extractor.extract("去国贸", null))
+        assertThatThrownBy(() -> extractor.extract("去国贸", Session.empty()))
                 .isInstanceOfSatisfying(BizException.class, e ->
                         assertThat(e.getErrorCode())
                                 .as("应该是名额用完，不能被 catch 改成 50303")

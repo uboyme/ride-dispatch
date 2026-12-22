@@ -28,6 +28,8 @@ public enum ErrorCode {
     ASSISTANT_BUSY(50302, HttpStatus.SERVICE_UNAVAILABLE, "叫车助手有点忙，请稍后再试"),
     LLM_UNAVAILABLE(50303, HttpStatus.SERVICE_UNAVAILABLE, "助手暂时没法理解你的话，请稍后再试，或者直接在下单页叫车"),
     DAILY_QUOTA_EXCEEDED(50304, HttpStatus.SERVICE_UNAVAILABLE, "今日体验名额已用完，可以直接在下单页叫车"),
+    ASSISTANT_DISABLED(50305, HttpStatus.SERVICE_UNAVAILABLE, "叫车助手暂时关闭，可以直接在下单页叫车"),
+    LLM_CIRCUIT_OPEN(50306, HttpStatus.SERVICE_UNAVAILABLE, "助手暂时没法理解你的话，请稍后再试，或者直接在下单页叫车"),
 
     SYSTEM_ERROR(50000, HttpStatus.INTERNAL_SERVER_ERROR, "系统繁忙，请稍后重试");
 
