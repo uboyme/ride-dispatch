@@ -26,14 +26,29 @@ public final class IntentContext {
             }
         }
         sb.append("</对话状态>\n");
-        // 去掉原话里伪造的边界标签，防止它冒充"对话状态"。这只能降低简单攻击的成功率，挡不住注入本身；
-        // 真正的防线是模型没有任何有副作用的能力（下单靠确认卡、价格靠代码、地点靠高德）
-        String safe = userText.replace(OPEN, "").replace(CLOSE, "");
-        sb.append(OPEN).append('\n').append(safe).append('\n').append(CLOSE);
+        // 原话先去掉尖括号再放进边界标签里，见 neutralize
+        sb.append(OPEN).append('\n').append(neutralize(userText)).append('\n').append(CLOSE);
         return sb.toString();
     }
 
     private static String describe(Place p) {
         return p == null ? "（未定）" : p.name() + "（" + p.district() + "）";
+    }
+
+    // 原话里的尖括号一律换成圆括号（半角、全角都换），乘客就写不出任何"标签"，没法伪造对话状态。
+    // 以前是删掉完整的 <乘客原话>，有两个漏洞：<对话状态> 没删；"</乘客</乘客原话>原话>" 删掉中间一段后，
+    // 剩下的正好拼回一个完整的结束标签。换字符而不是删字符串：换完的结果里不可能再出现尖括号，怎么拼都拼不出来。
+    // 这只能降低注入的成功率，挡不住注入本身；真正的防线是模型没有任何有副作用的能力
+    // （下单靠确认卡、价格靠代码、地点靠高德）
+    static String neutralize(String text) {
+        StringBuilder sb = new StringBuilder(text.length());
+        for (char c : text.toCharArray()) {
+            sb.append(switch (c) {
+                case '<', '＜', '〈' -> '(';
+                case '>', '＞', '〉' -> ')';
+                default -> c;
+            });
+        }
+        return sb.toString();
     }
 }

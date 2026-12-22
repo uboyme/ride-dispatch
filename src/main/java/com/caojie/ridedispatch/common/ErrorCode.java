@@ -23,6 +23,7 @@ public enum ErrorCode {
     PHONE_ALREADY_REGISTERED(40904, HttpStatus.CONFLICT, "手机号已注册"),
     PASSENGER_HAS_ONGOING_ORDER(40905, HttpStatus.CONFLICT, "你还有进行中的订单"),
     UNSUPPORTED_MEDIA_TYPE(41500, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "请求体必须是 JSON 格式"),
+    LLM_BAD_OUTPUT(42201, HttpStatus.UNPROCESSABLE_ENTITY, "没听懂这句话，换个说法试试"),
     TOO_MANY_REQUESTS(42900, HttpStatus.TOO_MANY_REQUESTS, "操作太频繁，请稍后再试"),
     MAP_SERVICE_UNAVAILABLE(50301, HttpStatus.SERVICE_UNAVAILABLE, "地图服务暂时不可用"),
     ASSISTANT_BUSY(50302, HttpStatus.SERVICE_UNAVAILABLE, "叫车助手有点忙，请稍后再试"),
