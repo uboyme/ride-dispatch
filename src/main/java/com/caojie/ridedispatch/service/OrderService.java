@@ -15,13 +15,17 @@ import com.caojie.ridedispatch.mapper.DriverMapper;
 import com.caojie.ridedispatch.mapper.OrderRejectMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderService {
@@ -41,6 +45,12 @@ public class OrderService {
     // 不加事务：订单先落库，派单失败时订单停在待派单，由定时任务重试
     // requestId 是幂等键（可以为空）：同一乘客带同一个键重复下单，只生成一单，之后都返回那一单
     public RideOrder create(long passengerId, CreateOrderRequest req, BigDecimal estimatedFee, String requestId) {
+        return create(passengerId, req, estimatedFee, requestId, true);
+    }
+
+    // canRetry：插入时遇到死锁或等锁超时，还能不能再来一次。只重试 1 次，第二次传 false，不会无限重试
+    private RideOrder create(long passengerId, CreateOrderRequest req, BigDecimal estimatedFee, String requestId,
+                             boolean canRetry) {
         // 幂等：这个请求已经下过单（重复点击、超时重试），直接返回那一单，不再派单
         RideOrder existing = findByRequestId(passengerId, requestId);
         if (existing != null) return existing;
@@ -70,6 +80,15 @@ public class OrderService {
             // 两种可能：同一个请求并发提交，撞了 uk_passenger_request；
             // 或者乘客有别的进行中订单，撞了 uk_ongoing_passenger。查一下幂等键就能分清
             return existingOrThrow(passengerId, requestId);
+        } catch (PessimisticLockingFailureException e) {
+            // 死锁（DeadlockLoser）和等锁超时（CannotAcquireLock）都是它的子类。
+            // 连点下单时，几个请求同时检查唯一索引，会各拿一把共享锁、又都等对方放手才能插入，MySQL 只能让其中一个失败。
+            // 唯一索引保证了只有一单，这里要保证的是失败的那个请求也拿到正确响应，而不是"系统繁忙"。
+            // 失败的插入已经整个回滚，重来是安全的：开头按幂等键多半能查到别人刚插入的那一单，直接返回。
+            // 只包住插入，不包住下面的派单：派单出错时订单已经落库，不能当成"没下单"重来
+            if (!canRetry) throw e;
+            log.warn("下单插入时锁冲突，重试一次：passengerId={}，{}", passengerId, e.getClass().getSimpleName());
+            return create(passengerId, req, estimatedFee, requestId, false);
         }
 
         // 调用另一个 Bean 的方法，经过 Spring 代理，dispatch 上的事务才会生效
