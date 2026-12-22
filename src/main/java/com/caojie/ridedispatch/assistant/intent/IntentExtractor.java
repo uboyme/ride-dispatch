@@ -153,7 +153,8 @@ public class IntentExtractor {
     // 抛的是 com.openai.errors.OpenAIInvalidDataException（LlmBadOutputTest 两面都验证）。
     // 注意项目里有两个 JacksonException：这里必须是新版 tools.jackson 的；OpenAI SDK 内部用旧版 com.fasterxml，
     // import 成旧版的话判断条件会整个反过来（踩过一次：两个用例一起红，方向正好相反）
-    private static boolean isBadOutput(Throwable e) {
+    // public：评测的"无护栏"模式绕开了这个类直接调模型，要用同一个判断区分"被带偏"和"调用失败"
+    public static boolean isBadOutput(Throwable e) {
         for (Throwable t = e; t != null; t = t.getCause()) {
             if (t instanceof JacksonException) {
                 return true;
