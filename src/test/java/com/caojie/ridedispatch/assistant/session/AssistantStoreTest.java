@@ -31,7 +31,10 @@ class AssistantStoreTest {
         assertThat(store.loadSession(PASSENGER)).isEqualTo(s);
 
         store.clearSession(PASSENGER);
-        assertThat(store.loadSession(PASSENGER)).isEqualTo(Session.empty());
+        // 每个空会话的 id 都是新生成的，不能直接比相等：内容要是空的，id 要换新
+        Session cleared = store.loadSession(PASSENGER);
+        assertThat(cleared).usingRecursiveComparison().ignoringFields("id").isEqualTo(Session.empty());
+        assertThat(cleared.id()).isNotEqualTo(s.id());
     }
 
     @Test
