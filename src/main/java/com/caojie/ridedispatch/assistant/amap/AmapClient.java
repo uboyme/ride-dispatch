@@ -84,14 +84,17 @@ public class AmapClient {
             throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE);
         }
         if (body == null) {
-            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE, "高德返回失败：空响应");
+            log.warn("高德返回失败：空响应");
+            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE);
         }
         if (!"1".equals(text(body.path("status")))) {
             String info = text(body.path("info"));
             if (NO_DATA.equals(info)) {
                 return body;   // 当作没结果：后面取 geocodes / tips 都是空，自然得到 empty
             }
-            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE, "高德返回失败：" + info);
+            // info 是高德的错误标识（如 INVALID_USER_KEY、DAILY_QUERY_OVER_LIMIT），排查时最有用，只进日志
+            log.warn("高德返回失败：{}", info);
+            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE);
         }
         return body;
     }
