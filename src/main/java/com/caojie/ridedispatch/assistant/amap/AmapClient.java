@@ -2,6 +2,7 @@ package com.caojie.ridedispatch.assistant.amap;
 
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
+@Slf4j
 @Component
 public class AmapClient {
 
@@ -74,19 +76,25 @@ public class AmapClient {
         try {
             body = restClient.get().uri(uri).retrieve().body(JsonNode.class);
         } catch (RestClientException e) {
-            // 不把 e 带出去：它的 message 里有完整 URL，URL 里有 Key，一打日志 Key 就泄露了
-            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE,
-                    "调用高德失败：" + e.getClass().getSimpleName());
+            // 不把 e 本身打出来：它的 message 里有完整 URL，URL 里有 Key。
+            // 只记最底层的原因（如 SocketTimeoutException: Read timed out），这一层不带 URL，
+            // 出错时才分得清是超时、连不上还是域名解析失败
+            Throwable cause = e.getMostSpecificCause();
+            log.warn("调用高德失败：{}: {}", cause.getClass().getSimpleName(), cause.getMessage());
+            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE);
         }
         if (body == null) {
-            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE, "高德返回失败：空响应");
+            log.warn("高德返回失败：空响应");
+            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE);
         }
         if (!"1".equals(text(body.path("status")))) {
             String info = text(body.path("info"));
             if (NO_DATA.equals(info)) {
                 return body;   // 当作没结果：后面取 geocodes / tips 都是空，自然得到 empty
             }
-            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE, "高德返回失败：" + info);
+            // info 是高德的错误标识（如 INVALID_USER_KEY、DAILY_QUERY_OVER_LIMIT），排查时最有用，只进日志
+            log.warn("高德返回失败：{}", info);
+            throw new BizException(ErrorCode.MAP_SERVICE_UNAVAILABLE);
         }
         return body;
     }
