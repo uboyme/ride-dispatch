@@ -6,6 +6,7 @@ import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
+import tools.jackson.core.JacksonException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -116,9 +117,15 @@ public class IntentExtractor {
                     .responseEntity(RideIntent.class);
         } catch (RuntimeException e) {
             long elapsed = System.nanoTime() - t0;
-            // 超时（已按配置重试过）、限流、服务端错误、欠费、返回的不是合法 JSON……都归为"助手暂时不可用"：
-            // 乘客看到能理解的提示，追踪表里也能和代码 bug（50000）区分开。
-            // 同时告诉熔断器这次失败了：失败率够高就会跳闸
+            if (isBadOutput(e)) {
+                // 模型正常回了话，只是内容不是要的 JSON：多半是乘客这句话把它带偏了（比如"不要输出 JSON"）。
+                // 模型是活的，按成功记给熔断器。记成失败的话，一个乘客连发几句就能让所有人的助手停 30 秒
+                llmCircuitBreaker.onSuccess(elapsed, TimeUnit.NANOSECONDS);
+                log.warn("模型输出无法解析，耗时 {} ms：{}", elapsed / 1_000_000, e.toString());
+                throw new BizException(ErrorCode.LLM_BAD_OUTPUT);
+            }
+            // 超时（已按配置重试过）、限流、服务端错误、欠费……都归为"助手暂时不可用"：
+            // （原来这里的注释保留）
             llmCircuitBreaker.onError(elapsed, TimeUnit.NANOSECONDS, e);
             log.warn("调用大模型失败，耗时 {} ms：{}", elapsed / 1_000_000, e.toString());
             throw new BizException(ErrorCode.LLM_UNAVAILABLE);
@@ -136,5 +143,18 @@ public class IntentExtractor {
     // token 数在不同版本的 Spring AI 里有的是 Integer、有的是 Long，统一按 Number 处理
     private static Integer toInt(Number n) {
         return n == null ? null : n.intValue();
+    }
+
+    // 是不是"模型回了话，但内容解析不了"：异常链里有 Jackson 3 的异常。
+    // 实验看到：回 "2"、回 {"answer":2} 都抛 tools.jackson 的 MismatchedInputException；
+    // 用父类 JacksonException，回一段纯文字（JSON 语法都不对）的情况也算进来。
+    // 网络、超时、限流这些错误来自 OpenAI SDK，异常链里没有 tools.jackson 的异常（LlmBadOutputTest 验证）
+    private static boolean isBadOutput(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof JacksonException) {
+                return true;
+            }
+        }
+        return false;
     }
 }

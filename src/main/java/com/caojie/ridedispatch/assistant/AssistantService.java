@@ -137,6 +137,12 @@ public class AssistantService {
         IntentExtractor.Extraction extraction = intentExtractor.extract(text, s);
         trace.model(extraction);
         RideIntent intent = extraction.intent();
+        // 模型返回的 JSON 能解析、但没有意图（比如被带偏后返回了别的字段）：当作和叫车无关。
+        // 不处理的话，下面取字段或 switch 时会空指针，乘客看到"系统繁忙"
+        if (intent == null || intent.intent() == null) {
+            return Step.reply(s, AssistantReply.text(notSupportedYet(Intent.OTHER)), TraceOutcome.NOT_SUPPORTED);
+        }
+
         // 模型偶尔会把"我这里"当成地名填进来，代码兜底：当作没说。下面只用 from、to，不再直接用 intent.from()/to()
         String from = SelfLocation.matches(intent.from()) ? null : intent.from();
         String to = SelfLocation.matches(intent.to()) ? null : intent.to();
