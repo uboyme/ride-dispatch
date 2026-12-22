@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant.intent;
 
+import com.caojie.ridedispatch.assistant.AssistantProperties;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
@@ -11,6 +12,9 @@ import org.springframework.ai.chat.client.ResponseEntity;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.stereotype.Component;
+
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 // 把乘客的一句话变成 RideIntent。只做"听懂"，不查地图、不下单
 @Slf4j
@@ -44,24 +48,53 @@ public class IntentExtractor {
     private final ChatClient chatClient;
     private final DailyQuota dailyQuota;
     private final RideDispatchProperties props;
+    private final AssistantProperties assistantProps;
+    // 舱壁：同时最多几个请求在等模型。公平模式：等待的请求按先来后到拿名额
+    private final Semaphore llmPermits;
 
     // 一次理解的结果：意图，加上给 trace 用的信息（版本、实际发给模型的内容、耗时、token）
     public record Extraction(RideIntent intent, String promptVersion, String modelInput,
                              long modelMs, Integer promptTokens, Integer completionTokens) {}
 
-    public IntentExtractor(ChatClient.Builder builder, DailyQuota dailyQuota, RideDispatchProperties props) {
+    public IntentExtractor(ChatClient.Builder builder, DailyQuota dailyQuota, RideDispatchProperties props, AssistantProperties assistantProps) {
         this.chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
         this.dailyQuota = dailyQuota;
         this.props = props;
+        this.assistantProps = assistantProps;
+        this.llmPermits = new Semaphore(assistantProps.llmMaxConcurrent(), true);
     }
 
     public Extraction extract(String userText, Session session) {
-        // 必须放在下面的 try 外面：BizException 也是 RuntimeException，
-        // 放进去会被 catch 接住，变成 50303「模型不可用」，名额用完的提示就丢了
-        if (!dailyQuota.tryConsume("llm-calls", props.rateLimit().dailyLlmCalls())) {
-            throw new BizException(ErrorCode.DAILY_QUOTA_EXCEEDED);
+        // 拿名额必须写在 try 外面：拿不到时直接抛异常，不能走到 finally 里 release。
+        // 写进 try 的话，每次"没拿到"都会多还一个名额，上限会越用越大，最后等于没限
+        acquirePermit();
+        try {
+            // 每日上限放在拿到名额之后：因为"忙"被拒的请求根本没调模型，不该占当天的名额。
+            // 仍然要在 callModel 的 try 外面（见第①步：否则会被改成 50303）
+            if (!dailyQuota.tryConsume("llm-calls", props.rateLimit().dailyLlmCalls())) {
+                throw new BizException(ErrorCode.DAILY_QUOTA_EXCEEDED);
+            }
+            return callModel(userText, session);
+        } finally {
+            llmPermits.release();
         }
+    }
 
+    // 名额满了最多等一小会儿，等不到就回"助手有点忙"，不让线程一直卡着
+    private void acquirePermit() {
+        try {
+            if (!llmPermits.tryAcquire(assistantProps.llmAcquireTimeout().toMillis(), TimeUnit.MILLISECONDS)) {
+                log.warn("模型并发已满（上限 {}），本次请求被拒", assistantProps.llmMaxConcurrent());
+                throw new BizException(ErrorCode.ASSISTANT_BUSY);
+            }
+        } catch (InterruptedException e) {
+            // 等待中线程被中断（比如应用正在关闭）：恢复中断标记，按"忙"处理
+            Thread.currentThread().interrupt();
+            throw new BizException(ErrorCode.ASSISTANT_BUSY);
+        }
+    }
+
+    private Extraction callModel(String userText, Session session) {
         String input = IntentContext.render(session, userText);
         long t0 = System.nanoTime();
         ResponseEntity<ChatResponse, RideIntent> r;
