@@ -25,7 +25,7 @@ public class DailyQuota {
         if (limit <= 0) {
             return true;
         }
-        String key = "quota:" + name + ":" + LocalDate.now(ZONE);
+        String key = keyOf(name);
         try {
             Long count = redis.opsForValue().increment(key);
             if (count != null && count == 1) {
@@ -38,5 +38,22 @@ public class DailyQuota {
             log.warn("每日配额计数失败，放行：{}", e.toString());
             return true;
         }
+    }
+
+    // 只看不占：给状态接口用，页面打开时就知道今天的名额用完了没有
+    public boolean exhausted(String name, long limit) {
+        if (limit <= 0) {
+            return false;
+        }
+        try {
+            String count = redis.opsForValue().get(keyOf(name));
+            return count != null && Long.parseLong(count) >= limit;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String keyOf(String name) {
+        return "quota:" + name + ":" + LocalDate.now(ZONE);
     }
 }
