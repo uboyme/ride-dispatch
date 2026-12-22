@@ -116,7 +116,9 @@ public class IntentExtractor {
                     .responseEntity(RideIntent.class);
         } catch (RuntimeException e) {
             long elapsed = System.nanoTime() - t0;
-            // 告诉熔断器这次失败了：失败率够高就会跳闸
+            // 超时（已按配置重试过）、限流、服务端错误、欠费、返回的不是合法 JSON……都归为"助手暂时不可用"：
+            // 乘客看到能理解的提示，追踪表里也能和代码 bug（50000）区分开。
+            // 同时告诉熔断器这次失败了：失败率够高就会跳闸
             llmCircuitBreaker.onError(elapsed, TimeUnit.NANOSECONDS, e);
             log.warn("调用大模型失败，耗时 {} ms：{}", elapsed / 1_000_000, e.toString());
             throw new BizException(ErrorCode.LLM_UNAVAILABLE);
