@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant.intent;
 
+import com.caojie.ridedispatch.assistant.AssistantProperties;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
 import com.caojie.ridedispatch.common.ErrorCode;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -38,10 +40,11 @@ class IntentExtractorQuotaTest {
         var props = new RideDispatchProperties(
                 new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30, rateLimit);
 
-        IntentExtractor extractor = new IntentExtractor(builder, quota, props);
+        IntentExtractor extractor = new IntentExtractor(builder, quota, props,
+                new AssistantProperties(8, Duration.ofSeconds(2)));
 
-        // session 传 null：配额检查在最前面，根本走不到用 session 的地方。
-        // 如果这里报了空指针，说明检查没放在方法开头
+        // session 传 null：配额检查在调模型之前（只排在拿并发名额之后），根本走不到用 session 的地方。
+        // 如果这里报了空指针，说明检查被挪到了拼模型输入之后
         assertThatThrownBy(() -> extractor.extract("去国贸", null))
                 .isInstanceOfSatisfying(BizException.class, e ->
                         assertThat(e.getErrorCode())
