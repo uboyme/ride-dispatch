@@ -33,8 +33,8 @@ class IntentExtractorQuotaTest {
         DailyQuota quota = mock(DailyQuota.class);
         when(quota.tryConsume(eq("llm-calls"), anyLong())).thenReturn(false);
 
-        // 字段顺序按你自己 RateLimit 的定义来；这里只要 rateLimit() 不是 null 就行
-        var rateLimit = new RideDispatchProperties.RateLimit(6, 0.2, 200, 2, 5, 0.0167, 20, 0.333, 3000);
+        // 值和 application.yml 一致；配额已经 mock 成"用完了"，这里只要 rateLimit() 不是 null 就行
+        var rateLimit = new RideDispatchProperties.RateLimit(6, 0.2, 20, 0.333, 200, 2, 5, 0.0167, 3000);
         var props = new RideDispatchProperties(
                 new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30, rateLimit);
 

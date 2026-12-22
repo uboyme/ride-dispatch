@@ -33,7 +33,10 @@ import static java.util.stream.Collectors.toList;
 // 它是评测不是单元测试：准确率低不会让测试失败。会花钱、要几分钟，所以默认不跑，
 // 要跑时在这个测试的运行配置里加环境变量 RUN_EVAL=true。
 // 复查某几条：再加 EVAL_CASES=half-04,multi-06（只跑这几条）和 EVAL_RUNS=20（每条跑 20 次），把出错率测准
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// 评测关掉每日模型调用上限：一次评测几百次调用，和本地平时的体验共用一个计数器，
+// 撞上上限的话后面的用例全部返回 50304，会被算成"答错"，报告就失真了
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "ride-dispatch.rate-limit.daily-llm-calls=0")
 @EnabledIfEnvironmentVariable(named = "RUN_EVAL", matches = "true")
 class IntentEvalTest {
 

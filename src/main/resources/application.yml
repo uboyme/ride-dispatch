@@ -81,18 +81,24 @@ ride-dispatch:
     # 每个乘客的助手对话：一口气最多 6 句，长期每分钟 12 句。每句都要调模型、花真钱
     assistant-capacity: 6
     assistant-per-second: 0.2
+    # 每个 IP 的助手对话：游客登录是公开的，一个人可以不停换乘客身份绕过上面那道；
+    # 比单个乘客宽得多，因为学校、公司里很多人共用一个出口 IP
+    assistant-ip-capacity: 20
+    assistant-ip-per-second: 0.333
     # 每个 IP 的游客登录：防止刷爆 Redis；模拟器启动时要一口气登录几十个乘客。压测时可以调高
     guest-login-capacity: 200
     guest-login-per-second: 2
     # 每个 IP 的管理员登录：防暴力猜密码，一小时最多试约 60 次
     admin-login-capacity: 5
     admin-login-per-second: 0.0167
+    # 全站每天最多调几次模型（约 2 元，按一次叫车约 4 轮算够 750 次体验），按北京时间零点重置。
+    # 上面几道按身份、按 IP 算，换 IP 就能绕过；这一道不管谁来，一天最多花这么多钱。0 = 不限制
     daily-llm-calls: 3000
 
 server:
   tomcat:
     mbeanregistry:
-      enabled: true
+      enabled: true   # 打开后才有 Tomcat 线程池指标（忙碌线程数等），定位尾部延迟用
   # 线上应用在 Nginx 后面，getRemoteAddr() 拿到的是 Nginx 的地址。
   # 打开后，Tomcat 会从 Nginx 加的 X-Forwarded-For 里取真实的客户端 IP，
   # 而且只信任内网地址（Nginx 容器）发来的这个头：外网直接伪造这个头是没用的
