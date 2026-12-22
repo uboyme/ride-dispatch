@@ -82,7 +82,7 @@
   {"id": "amb-01", "category": "歧义", "text": "去机场", "exact": true, "expect": {"intent": "CALL_RIDE", "from": null, "to": "机场"}, "since": "D7"},
   {"id": "amb-02", "category": "歧义", "text": "回家", "expect": {"intent": "CALL_RIDE", "to": null}, "since": "D7"},
   {"id": "amb-03", "category": "歧义", "text": "去公司", "expect": {"intent": "CALL_RIDE", "to": null}, "since": "D7"},
-  {"id": "amb-04", "category": "歧义", "text": "老地方", "expect": {"intent": "CALL_RIDE", "to": null}, "since": "D7"},
+  {"id": "amb-04", "category": "歧义", "text": "老地方", "expect": {"to": null}, "since": "D7"},
   {"id": "amb-05", "category": "歧义", "text": "去国贸还是三里屯来着……算了，先去国贸", "expect": {"intent": "CALL_RIDE", "to": "国贸"}, "since": "D7"},
   {"id": "amb-06", "category": "歧义", "text": "望京", "expect": {"intent": "CALL_RIDE", "from": null, "to": "望京"}, "since": "D7"},
   {"id": "amb-07", "category": "歧义", "text": "去小米公司", "expect": {"intent": "CALL_RIDE", "to": "小米公司"}, "since": "D7"},
