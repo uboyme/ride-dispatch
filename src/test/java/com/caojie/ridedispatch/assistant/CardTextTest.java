@@ -15,7 +15,7 @@ class CardTextTest {
 
     // 和 application.yml 一致的关键值：派单半径 3 公里、5 分钟放弃；其余参数这里用不到
     private final RideDispatchProperties props = new RideDispatchProperties(
-            new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30);
+            new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30, null);
 
     private final Place guomao = new Place("国贸商城", "北京市朝阳区", 116.459288, 39.910882);
     private final Place wangjing = new Place("望京SOHO", "北京市朝阳区", 116.4806, 39.9965);
