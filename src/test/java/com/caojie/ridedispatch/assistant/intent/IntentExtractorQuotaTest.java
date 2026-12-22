@@ -43,8 +43,8 @@ class IntentExtractorQuotaTest {
         IntentExtractor extractor = new IntentExtractor(builder, quota, props,
                 new AssistantProperties(8, Duration.ofSeconds(2)));
 
-        // session 传 null：配额检查在最前面，根本走不到用 session 的地方。
-        // 如果这里报了空指针，说明检查没放在方法开头
+        // session 传 null：配额检查在调模型之前（只排在拿并发名额之后），根本走不到用 session 的地方。
+        // 如果这里报了空指针，说明检查被挪到了拼模型输入之后
         assertThatThrownBy(() -> extractor.extract("去国贸", null))
                 .isInstanceOfSatisfying(BizException.class, e ->
                         assertThat(e.getErrorCode())
