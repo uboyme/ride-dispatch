@@ -6,6 +6,7 @@ import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
 import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ResponseEntity;
@@ -67,7 +68,7 @@ class IntentExtractorConcurrencyTest {
         var rateLimit = new RideDispatchProperties.RateLimit(6, 0.2, 20, 0.333, 200, 2, 5, 0.0167, 3000);
         var props = new RideDispatchProperties(
                 new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30, rateLimit);
-        return new IntentExtractor(builder, quota, props, new AssistantProperties(maxConcurrent, acquireTimeout));
+        return new IntentExtractor(builder, quota, props, new AssistantProperties(maxConcurrent, acquireTimeout), CircuitBreaker.ofDefaults("test"));
     }
 
     // 同时发 n 个请求；等被拒的那些超时返回后再打开门闩，放卡在模型里的那些返回。

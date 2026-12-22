@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.assistant.AssistantAvailability;
 import com.caojie.ridedispatch.assistant.AssistantReply;
 import com.caojie.ridedispatch.assistant.AssistantService;
 import com.caojie.ridedispatch.auth.CurrentUser;
@@ -42,17 +43,20 @@ public class AssistantController {
     private final ThreadPoolExecutor assistantExecutor;
     private final RateLimiter rateLimiter;
     private final RideDispatchProperties props;
+    private final AssistantAvailability availability;
 
-    public AssistantController(AssistantService assistantService, ThreadPoolExecutor assistantExecutor, RateLimiter rateLimiter, RideDispatchProperties props) {
+    public AssistantController(AssistantService assistantService, ThreadPoolExecutor assistantExecutor, RateLimiter rateLimiter, RideDispatchProperties props, AssistantAvailability availability) {
         this.assistantService = assistantService;
         this.assistantExecutor = assistantExecutor;
         this.rateLimiter = rateLimiter;
         this.props = props;
+        this.availability = availability;
     }
 
     @Operation(summary = "对话", description = "打字传 text，点候选传 choiceIndex。起点终点都确定后返回确认卡")
     @PostMapping("/chat")
     public Result<AssistantReply> chat(CurrentUser user, @Valid @RequestBody ChatRequest req, HttpServletRequest request) {
+        availability.requireEnabled();
         checkRate(user,request);
         checkTextOrChoice(req);
         return Result.ok(assistantService.chat(user.id(), req.text(), req.choiceIndex()));
@@ -62,6 +66,7 @@ public class AssistantController {
             description = "SSE：先推若干 stage 事件（进展），最后推一个 reply 事件（和 /chat 的 data 相同）；出错推 error 事件")
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter chatStream(CurrentUser user, @Valid @RequestBody ChatRequest req, HttpServletResponse response, HttpServletRequest request) {
+        availability.requireEnabled();
         checkRate(user,request);
         checkTextOrChoice(req);
         // 告诉 Nginx 不要缓冲这个响应：不然它会攒够一批才转发，进展事件就失去了意义
@@ -121,5 +126,21 @@ public class AssistantController {
         rateLimiter.check("assistant:" + user.id(), limit.assistantCapacity(), limit.assistantPerSecond());
         rateLimiter.check("assistant-ip:" + request.getRemoteAddr(),
                 limit.assistantIpCapacity(), limit.assistantIpPerSecond());
+    }
+
+    @Operation(summary = "助手状态", description = "页面打开时先查：不可用就直接显示下单表单，不让乘客白打字")
+    @RequireRole({Role.PASSENGER, Role.ADMIN})
+    @GetMapping("/status")
+    public Result<AssistantAvailability.Status> status() {
+        return Result.ok(availability.status());
+    }
+
+    @Operation(summary = "开关助手（管理员）", description = "enabled=false 后所有对话直接返回 50305，立即生效，不用重启")
+    @RequireRole(Role.ADMIN)
+    @PutMapping("/switch")
+    public Result<AssistantAvailability.Status> setSwitch(@RequestParam boolean enabled) {
+        availability.setEnabled(enabled);
+        log.warn("管理员把叫车助手{}", enabled ? "打开" : "关闭");
+        return Result.ok(availability.status());
     }
 }
