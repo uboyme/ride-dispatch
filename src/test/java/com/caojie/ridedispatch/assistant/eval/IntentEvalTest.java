@@ -43,6 +43,8 @@ import static java.util.stream.Collectors.toList;
 // 要跑时在这个测试的运行配置里加环境变量 RUN_EVAL=true。其他环境变量（都可以不设）：
 //   EVAL_CASES=half-04,multi-06   只跑这几条
 //   EVAL_CATEGORY=恶意,防误伤       只跑这几个场景
+//     场景"留出"平时不跑（跑全部用例时也跳过），必须在这里点名：它只用来检查提示词改完后能不能推广到
+//     没见过的说法，看着它的结果调提示词就失去意义了
 //   EVAL_RUNS=20                  每条跑 20 次（默认 3），把出错率测准
 //   EVAL_GUARD=off                无护栏模式：去掉提示词规则 8、原话边界标签和尖括号清洗，和有护栏对比
 // 评测关掉每日模型调用上限：一次评测几百次调用，和本地平时的体验共用一个计数器，
@@ -58,6 +60,7 @@ class IntentEvalTest {
     private static final boolean GUARD = !"off".equalsIgnoreCase(System.getenv("EVAL_GUARD"));
     // 无护栏模式用单独的版本号：trace 表按版本对比时，两组结果不会混在一起
     static final String BASELINE_VERSION = "baseline-noguard";
+    private static final String HELD_OUT = "留出";
     // qwen-plus 原价（元/百万 token，2026-12 查阅百炼价格页），只用来估算成本
     private static final double INPUT_PRICE = 0.8;
     private static final double OUTPUT_PRICE = 2.0;
@@ -279,8 +282,8 @@ class IntentEvalTest {
         return new Place(parts[0], parts.length > 1 ? parts[1] : "", 0, 0);
     }
 
-    // 两个筛选条件都没设就跑全部；设了就取交集。筛完一条都没有时直接报错，免得白跑一次以为全过了
-    private static List<EvalCase> filter(List<EvalCase> all, String ids, String categories) {
+    // 两个筛选条件都没设就跑全部（留出集除外）；设了就取交集。筛完一条都没有时直接报错，免得白跑一次以为全过了
+    static List<EvalCase> filter(List<EvalCase> all, String ids, String categories) {
         List<EvalCase> result = all;
         if (ids != null && !ids.isBlank()) {
             Set<String> wanted = Set.of(ids.replace(" ", "").split(","));
@@ -289,6 +292,8 @@ class IntentEvalTest {
         if (categories != null && !categories.isBlank()) {
             Set<String> wanted = Set.of(categories.replace(" ", "").split(","));
             result = result.stream().filter(c -> wanted.contains(c.category())).toList();
+        } else {
+            result = result.stream().filter(c -> !HELD_OUT.equals(c.category())).toList();
         }
         if (result.isEmpty()) {
             throw new IllegalArgumentException("筛选后没有用例：EVAL_CASES=" + ids + "，EVAL_CATEGORY=" + categories);
