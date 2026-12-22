@@ -2,7 +2,9 @@ package com.caojie.ridedispatch.assistant.intent;
 
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.common.BizException;
+import com.caojie.ridedispatch.common.DailyQuota;
 import com.caojie.ridedispatch.common.ErrorCode;
+import com.caojie.ridedispatch.config.RideDispatchProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ResponseEntity;
@@ -40,16 +42,26 @@ public class IntentExtractor {
         """;
 
     private final ChatClient chatClient;
+    private final DailyQuota dailyQuota;
+    private final RideDispatchProperties props;
 
     // 一次理解的结果：意图，加上给 trace 用的信息（版本、实际发给模型的内容、耗时、token）
     public record Extraction(RideIntent intent, String promptVersion, String modelInput,
                              long modelMs, Integer promptTokens, Integer completionTokens) {}
 
-    public IntentExtractor(ChatClient.Builder builder) {
+    public IntentExtractor(ChatClient.Builder builder, DailyQuota dailyQuota, RideDispatchProperties props) {
         this.chatClient = builder.defaultSystem(SYSTEM_PROMPT).build();
+        this.dailyQuota = dailyQuota;
+        this.props = props;
     }
 
     public Extraction extract(String userText, Session session) {
+        // 必须放在下面的 try 外面：BizException 也是 RuntimeException，
+        // 放进去会被 catch 接住，变成 50303「模型不可用」，名额用完的提示就丢了
+        if (!dailyQuota.tryConsume("llm-calls", props.rateLimit().dailyLlmCalls())) {
+            throw new BizException(ErrorCode.DAILY_QUOTA_EXCEEDED);
+        }
+
         String input = IntentContext.render(session, userText);
         long t0 = System.nanoTime();
         ResponseEntity<ChatResponse, RideIntent> r;

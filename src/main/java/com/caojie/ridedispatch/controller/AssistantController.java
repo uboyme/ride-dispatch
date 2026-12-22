@@ -7,11 +7,14 @@ import com.caojie.ridedispatch.auth.RequireRole;
 import com.caojie.ridedispatch.auth.Role;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
+import com.caojie.ridedispatch.common.RateLimiter;
 import com.caojie.ridedispatch.common.Result;
+import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.dto.ChatRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
@@ -37,15 +40,20 @@ public class AssistantController {
 
     private final AssistantService assistantService;
     private final ThreadPoolExecutor assistantExecutor;
+    private final RateLimiter rateLimiter;
+    private final RideDispatchProperties props;
 
-    public AssistantController(AssistantService assistantService, ThreadPoolExecutor assistantExecutor) {
+    public AssistantController(AssistantService assistantService, ThreadPoolExecutor assistantExecutor, RateLimiter rateLimiter, RideDispatchProperties props) {
         this.assistantService = assistantService;
         this.assistantExecutor = assistantExecutor;
+        this.rateLimiter = rateLimiter;
+        this.props = props;
     }
 
     @Operation(summary = "对话", description = "打字传 text，点候选传 choiceIndex。起点终点都确定后返回确认卡")
     @PostMapping("/chat")
-    public Result<AssistantReply> chat(CurrentUser user, @Valid @RequestBody ChatRequest req) {
+    public Result<AssistantReply> chat(CurrentUser user, @Valid @RequestBody ChatRequest req, HttpServletRequest request) {
+        checkRate(user,request);
         checkTextOrChoice(req);
         return Result.ok(assistantService.chat(user.id(), req.text(), req.choiceIndex()));
     }
@@ -53,7 +61,8 @@ public class AssistantController {
     @Operation(summary = "对话（流式）",
             description = "SSE：先推若干 stage 事件（进展），最后推一个 reply 事件（和 /chat 的 data 相同）；出错推 error 事件")
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter chatStream(CurrentUser user, @Valid @RequestBody ChatRequest req, HttpServletResponse response) {
+    public SseEmitter chatStream(CurrentUser user, @Valid @RequestBody ChatRequest req, HttpServletResponse response, HttpServletRequest request) {
+        checkRate(user,request);
         checkTextOrChoice(req);
         // 告诉 Nginx 不要缓冲这个响应：不然它会攒够一批才转发，进展事件就失去了意义
         response.setHeader("X-Accel-Buffering", "no");
@@ -104,5 +113,13 @@ public class AssistantController {
     @PostMapping("/cards/{cardId}/confirm")
     public Result<RideOrder> confirm(CurrentUser user, @PathVariable String cardId) {
         return Result.ok(assistantService.confirm(user.id(), cardId));
+    }
+
+    // 两道限流：按乘客（正常用户狂点）+ 按 IP（一个人不停换游客身份）
+    private void checkRate(CurrentUser user, HttpServletRequest request) {
+        var limit = props.rateLimit();
+        rateLimiter.check("assistant:" + user.id(), limit.assistantCapacity(), limit.assistantPerSecond());
+        rateLimiter.check("assistant-ip:" + request.getRemoteAddr(),
+                limit.assistantIpCapacity(), limit.assistantIpPerSecond());
     }
 }
