@@ -55,7 +55,6 @@ public class LostDriverService {
                     .eq(Driver::getStatus, driver.getStatus()));
             if (rows == 0) return;
 
-            // 不是空闲 = 手上有订单（已派单或服务中）：系统取消，不收费
             // 不是空闲 = 手上有订单（已派单或服务中）：系统取消，不收费。
             // 先查出订单再逐个取消：要给每个乘客发"订单已取消"的推送，得知道是哪几单
             if (driver.getStatus() != DriverStatus.AVAILABLE) {
