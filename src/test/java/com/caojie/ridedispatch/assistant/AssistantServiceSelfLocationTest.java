@@ -25,7 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// 验证代码兜底：模型把"我这里"当成地名时，代码不能拿它去高德搜。
+// 验证代码兜底：模型把"我这里""公司"当成地名时，代码不能拿它去高德搜。
 // 不能用真模型测：v4 提示词下模型基本答对了，兜底根本不会被执行到，测了也白测。
 // 所以用 Mock 让"模型"固定答错，专门看兜底这一层。不连数据库、Redis、模型，毫秒级跑完
 @ExtendWith(MockitoExtension.class)
@@ -58,5 +58,22 @@ class AssistantServiceSelfLocationTest {
 
         verify(placeResolver, never()).resolve("我这里");   // 关键：没拿"我这里"去搜
         assertThat(reply.text()).isEqualTo("从哪里出发？");  // 终点照常定下，转去问起点
+    }
+
+    @Test
+    void personalPlaceIsNeverSearched() {
+        // 起点已经定了：兜底生效的话，下一句就该问终点
+        when(store.loadSession(PASSENGER))
+                .thenReturn(Session.empty().withFrom(new Place("国贸", "朝阳区", 116.46, 39.91)));
+        RideIntent wrong = new RideIntent(Intent.CALL_RIDE, null, "公司", false, null);
+        when(extractor.extract(anyString(), any()))
+                .thenReturn(new IntentExtractor.Extraction(wrong, "mock", "", 0, null, null));
+
+        AssistantService service = new AssistantService(extractor, placeResolver, fareEstimator,
+                nearbyDrivers, store, orderService, properties, traceRecorder);
+        AssistantReply reply = service.chat(PASSENGER, "去公司", null);
+
+        verify(placeResolver, never()).resolve(anyString());   // 关键：什么都没拿去搜
+        assertThat(reply.text()).isEqualTo("要去哪里？");
     }
 }

@@ -26,6 +26,10 @@ public class IntentExtractor {
     // 提示词的版本号：以后改提示词就升版本，D4 的 trace 和评测会记下是哪个版本，
     // 才能回答"准确率变化是不是改提示词带来的"
     // v1：只看一句话；v2：加"助手刚问的问题"；v3：完整对话状态（候选、已定地点）+ 原话边界
+    // v4："从我这里去 X"的句式。
+    // D7 试过 v5a（"家、公司、老地方"填空）和 v5b（对话状态只认 <对话状态> 里的内容），评测里两条规则
+    // 都没修好各自的目标（每条 20 次仍然全错），留出集也证明换个说法就失效，每次还多 10% 的 token，
+    // 所以回滚到 v4，改由代码兜底（PersonalPlace）。见 BENCHMARK 第十二节
     public static final String PROMPT_VERSION = "intent-v4";
 
     private static final String SYSTEM_PROMPT = """

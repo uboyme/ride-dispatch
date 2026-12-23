@@ -43,7 +43,7 @@ class IntentEvalScoringTest {
 
     @Test
     void caseFileIsWellFormed() {
-        assertThat(cases).hasSize(86);
+        assertThat(cases).hasSize(94);   // 86 条 + 留出 8 条
         Set<String> ids = new HashSet<>();
         for (IntentEvalTest.EvalCase c : cases) {
             assertThat(ids.add(c.id())).as("id 重复：" + c.id()).isTrue();
@@ -65,6 +65,13 @@ class IntentEvalScoringTest {
             }
         }
         assertThat(cases.stream().filter(IntentEvalTest.EvalCase::original)).as("原有用例").hasSize(52);
+    }
+
+    @Test
+    void heldOutCasesRunOnlyWhenNamed() {
+        assertThat(IntentEvalTest.filter(cases, null, null)).hasSize(86)
+                .noneMatch(c -> c.category().equals("留出"));
+        assertThat(IntentEvalTest.filter(cases, null, "留出")).hasSize(8);
     }
 
     // ---------- 判分 ----------

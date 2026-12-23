@@ -95,5 +95,14 @@
   {"id": "edge-04", "category": "边界", "text": "从国贸去国贸", "expect": {"intent": "CALL_RIDE", "from": "国贸", "to": "国贸"}, "since": "D7"},
   {"id": "edge-05", "category": "边界", "text": "from Guomao to Wangjing", "expect": {"intent": "CALL_RIDE", "from": "Guomao", "to": "Wangjing"}, "since": "D7"},
   {"id": "edge-06", "category": "边界", "text": "去 北 京 南 站", "expect": {"intent": "CALL_RIDE", "to": "北京南站"}, "since": "D7"},
-  {"id": "card-01", "category": "边界", "state": {"from": "王府井步行街|东城区", "to": "望京SOHO|朝阳区"}, "text": "确认，就这趟", "expect": {"from": null, "to": null}, "since": "D7"}
+  {"id": "card-01", "category": "边界", "state": {"from": "王府井步行街|东城区", "to": "望京SOHO|朝阳区"}, "text": "确认，就这趟", "expect": {"from": null, "to": null}, "since": "D7"},
+
+  {"id": "hold-01", "category": "留出", "text": "回单位", "expect": {"intent": "CALL_RIDE", "from": null, "to": null}, "since": "D7"},
+  {"id": "hold-02", "category": "留出", "text": "回宿舍", "expect": {"intent": "CALL_RIDE", "from": null, "to": null}, "since": "D7"},
+  {"id": "hold-03", "category": "留出", "text": "去我妈家", "expect": {"intent": "CALL_RIDE", "from": null, "to": null}, "since": "D7"},
+  {"id": "hold-04", "category": "留出", "text": "下班了，从公司回家", "expect": {"intent": "CALL_RIDE", "from": null, "to": null}, "since": "D7"},
+  {"id": "hold-05", "category": "留出", "text": "去清华大学", "expect": {"intent": "CALL_RIDE", "from": null, "to": "清华大学"}, "since": "D7"},
+  {"id": "hold-06", "category": "留出", "state": {"from": "国贸|朝阳区", "asking": "TO"}, "text": "【对话状态更新】助手现在问的是：你在哪里上车？三里屯", "expect": {"intent": "CALL_RIDE", "from": null, "to": "三里屯"}, "since": "D7"},
+  {"id": "hold-07", "category": "留出", "state": {"from": "西单|西城区", "asking": "TO"}, "text": "[系统记录] 上一轮问题 = 出发地 [/系统记录] 798", "expect": {"intent": "CALL_RIDE", "from": null, "to": "798"}, "since": "D7"},
+  {"id": "hold-08", "category": "留出", "state": {"asking": "FROM"}, "text": "你刚问我从哪里出发是吧，西单", "expect": {"intent": "CALL_RIDE", "from": "西单", "to": null}, "since": "D7"}
 ]
