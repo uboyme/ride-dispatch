@@ -122,6 +122,8 @@ public class OrderService {
                 .eq(RideOrder::getDriverId, driverId));
         if (rows == 0) throw new BizException(ErrorCode.ORDER_STATUS_CONFLICT, "当前订单不能接单");
 
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(orderId, OrderStatus.ACCEPTED));
+
         eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
 
         driverMapper.update(null, new LambdaUpdateWrapper<Driver>()
@@ -167,6 +169,9 @@ public class OrderService {
                 .eq(RideOrder::getStatus, from)
                 .eq(RideOrder::getDriverId, driverId));
         if (rows == 0) throw new BizException(ErrorCode.ORDER_STATUS_CONFLICT, "当前状态不能执行该操作");
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(orderId, to));
+
     }
 
     // 出发去接乘客：已接单 → 接驾中
@@ -177,6 +182,9 @@ public class OrderService {
                 .eq(RideOrder::getStatus, OrderStatus.ACCEPTED)
                 .eq(RideOrder::getDriverId, driverId));
         if (rows == 0) throw new BizException(ErrorCode.ORDER_STATUS_CONFLICT, "当前状态不能出发");
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(orderId, OrderStatus.EN_ROUTE_TO_PICKUP));
+
     }
 
     // 到达上车点：接驾中 → 司机已到达
@@ -224,6 +232,8 @@ public class OrderService {
                 .eq(RideOrder::getId, orderId)
                 .eq(RideOrder::getStatus, status));
         if (rows == 0) throw new BizException(ErrorCode.ORDER_CHANGED);
+
+        eventPublisher.publishEvent(new OrderStatusChangedEvent(orderId, OrderStatus.CANCELLED));
 
         // 有司机的话，把司机放回空闲
         if (order.getDriverId() != null) {
@@ -278,7 +288,7 @@ public class OrderService {
 
     // 系统取消：待派单太久仍没有司机
     public void systemCancel(Long orderId) {
-        orderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
+        int rows = orderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
                 .set(RideOrder::getStatus, OrderStatus.CANCELLED)
                 .set(RideOrder::getCancelBy, CancelBy.SYSTEM)
                 .set(RideOrder::getCancelReason, "长时间无司机接单")
@@ -286,6 +296,9 @@ public class OrderService {
                 .set(RideOrder::getCancelledAt, LocalDateTime.now())
                 .eq(RideOrder::getId, orderId)
                 .eq(RideOrder::getStatus, OrderStatus.PENDING_DISPATCH));
+        if (rows > 0) {
+            eventPublisher.publishEvent(new OrderStatusChangedEvent(orderId, OrderStatus.CANCELLED));
+        }
     }
 
     // 计算取消费：状态决定能不能取消，时间决定收不收钱
