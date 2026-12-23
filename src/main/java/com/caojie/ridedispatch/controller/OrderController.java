@@ -6,12 +6,16 @@ import com.caojie.ridedispatch.auth.Role;
 import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.dto.CreateOrderRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
+import com.caojie.ridedispatch.push.PassengerPushHub;
 import com.caojie.ridedispatch.service.OrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 // 乘客接口（下单、查看、取消）和司机接口（接单、拒单、行程推进）都从 token 取身份，请求里不再传 passengerId / driverId
 @Tag(name = "订单", description = "下单、接单、行程推进、取消")
@@ -20,6 +24,8 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class OrderController {
     private final OrderService orderService;
+    private final PassengerPushHub pushHub;
+
 
     @Operation(summary = "乘客下单", description = "创建订单并立即尝试派单；附近没有空闲司机时，订单停在待派单，由定时任务重试")
     @RequireRole(Role.PASSENGER)
@@ -88,6 +94,16 @@ public class OrderController {
     public Result<Void> complete(CurrentUser user, @PathVariable Long id) {
         orderService.complete(id, user.id());
         return Result.ok();
+    }
+
+    @Operation(summary = "订阅行程事件（SSE）",
+            description = "接单、出发、到达、开始行程、结束、取消时推送。用 fetch 读流并带 Authorization 头；断线后重连，并查一次订单当前状态")
+    @RequireRole(Role.PASSENGER)
+    @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter events(CurrentUser user, HttpServletResponse response) {
+        // 告诉 Nginx 不要缓冲这个响应，否则消息会攒在 Nginx 里，不会立刻到乘客手上
+        response.setHeader("X-Accel-Buffering", "no");
+        return pushHub.subscribe(user.id());
     }
 
 }

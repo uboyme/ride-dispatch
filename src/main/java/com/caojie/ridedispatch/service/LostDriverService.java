@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.entity.Driver;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 失联司机：超过心跳超时还没上报位置，就让他下线；手上有订单的，由系统取消（乘客不付钱）。
@@ -33,6 +35,9 @@ public class LostDriverService {
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;
     private final ApplicationEventPublisher eventPublisher;
+
+    // 失联取消的原因，TripMessages 靠它区分"没人接单"和"司机失联"
+    public static final String LOST_REASON = "司机失联";
 
     @Transactional
     public void handle(Long driverId) {
@@ -51,16 +56,27 @@ public class LostDriverService {
             if (rows == 0) return;
 
             // 不是空闲 = 手上有订单（已派单或服务中）：系统取消，不收费
+            // 不是空闲 = 手上有订单（已派单或服务中）：系统取消，不收费。
+            // 先查出订单再逐个取消：要给每个乘客发"订单已取消"的推送，得知道是哪几单
             if (driver.getStatus() != DriverStatus.AVAILABLE) {
-                int cancelled = orderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
-                        .set(RideOrder::getStatus, OrderStatus.CANCELLED)
-                        .set(RideOrder::getCancelBy, CancelBy.SYSTEM)
-                        .set(RideOrder::getCancelReason, "司机失联")
-                        .set(RideOrder::getCancelFee, BigDecimal.ZERO)
-                        .set(RideOrder::getCancelledAt, LocalDateTime.now())
+                List<RideOrder> active = orderMapper.selectList(new LambdaQueryWrapper<RideOrder>()
                         .eq(RideOrder::getDriverId, driverId)
                         .notIn(RideOrder::getStatus, OrderStatus.COMPLETED, OrderStatus.CANCELLED));
-                log.warn("司机 {} 失联，系统取消了他手上的 {} 个订单", driverId, cancelled);
+                for (RideOrder o : active) {
+                    int cancelled = orderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
+                            .set(RideOrder::getStatus, OrderStatus.CANCELLED)
+                            .set(RideOrder::getCancelBy, CancelBy.SYSTEM)
+                            .set(RideOrder::getCancelReason, LOST_REASON)
+                            .set(RideOrder::getCancelFee, BigDecimal.ZERO)
+                            .set(RideOrder::getCancelledAt, LocalDateTime.now())
+                            .eq(RideOrder::getId, o.getId())
+                            // 状态还是刚查到的那个才取消：这期间乘客自己取消了、或者行程刚好结束，都不动
+                            .eq(RideOrder::getStatus, o.getStatus()));
+                    if (cancelled > 0) {
+                        eventPublisher.publishEvent(new OrderStatusChangedEvent(o.getId(), OrderStatus.CANCELLED));
+                        log.warn("司机 {} 失联，系统取消订单 {}", driverId, o.getId());
+                    }
+                }
             }
             eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
             redis.opsForGeo().remove(properties.geoKey(driver.getServiceType()), driverId.toString());
