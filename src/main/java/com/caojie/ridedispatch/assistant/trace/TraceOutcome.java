@@ -6,8 +6,11 @@ public enum TraceOutcome {
     ASK_FROM,       // 缺起点，追问
     ASK_TO,         // 缺终点，追问
     NOT_FOUND,      // 地点没找到
-    NOT_SUPPORTED,  // 不是叫车（查进度、取消、问规则、闲聊），暂不支持
+    NOT_SUPPORTED,  // 问规则（D10 做）、闲聊，暂不支持
     DEPART_LATER,   // 要预约，暂不支持
     REPROMPT,       // 空消息或选的序号不对，重新提示
+    PROGRESS,       // 回了行程进度
+    CANCEL_CARD,    // 出了取消卡，或告知不能取消
+    NO_ORDER,       // 问进度或取消，但没有进行中的订单
     ERROR           // 出错
 }

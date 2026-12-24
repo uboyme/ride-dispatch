@@ -17,6 +17,8 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.math.BigDecimal;
+
 // 乘客接口（下单、查看、取消）和司机接口（接单、拒单、行程推进）都从 token 取身份，请求里不再传 passengerId / driverId
 @Tag(name = "订单", description = "下单、接单、行程推进、取消")
 @RestController
@@ -41,11 +43,13 @@ public class OrderController {
         return Result.ok(orderService.getForPassenger(id, user.id()));
     }
 
-    @Operation(summary = "乘客取消订单", description = "待派单、已派单免费；接单 3 分钟后或司机到达后取消收 5 元；行程中不能取消")
+    @Operation(summary = "乘客取消订单", description = "待派单、已派单免费；接单 3 分钟后或司机到达后取消收 5 元；行程中不能取消。"
+            + "maxFee 传乘客看到的取消费，实际更高时不取消、返回 40906")
     @RequireRole(Role.PASSENGER)
     @PostMapping("/{id}/cancel")
-    public Result<RideOrder> cancel(CurrentUser user, @PathVariable Long id) {
-        return Result.ok(orderService.cancel(id, user.id()));
+    public Result<RideOrder> cancel(CurrentUser user, @PathVariable Long id,
+                                    @RequestParam(required = false) BigDecimal maxFee) {
+        return Result.ok(orderService.cancel(id, user.id(), maxFee));
     }
 
     @Operation(summary = "司机接单", description = "只有被派到这一单的司机才能接单；派单后 15 秒内不接单，订单会被改派")

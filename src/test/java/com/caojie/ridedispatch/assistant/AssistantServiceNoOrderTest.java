@@ -11,6 +11,7 @@ import com.caojie.ridedispatch.assistant.place.Resolution;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.assistant.trace.TraceRecorder;
+import com.caojie.ridedispatch.assistant.trip.TripQuery;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.service.OrderService;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +51,7 @@ class AssistantServiceNoOrderTest {
     @Mock private OrderService orderService;
     @Mock private RideDispatchProperties properties;
     @Mock private TraceRecorder traceRecorder;
+    @Mock private TripQuery tripQuery;
 
     private AssistantService service;
 
@@ -63,7 +65,7 @@ class AssistantServiceNoOrderTest {
                 .thenReturn(new FareEstimator.Estimate(25.0, new BigDecimal("80.00")));
         when(nearbyDrivers.around(any(), any())).thenReturn(new NearbyDrivers.Supply(3, 500));
         service = new AssistantService(extractor, placeResolver, fareEstimator,
-                nearbyDrivers, store, orderService, properties, traceRecorder);
+                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery);
     }
 
     private void modelReturns(RideIntent intent) {

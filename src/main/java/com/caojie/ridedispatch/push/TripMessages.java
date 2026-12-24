@@ -27,7 +27,7 @@ public final class TripMessages {
         };
     }
 
-    private static String driverDesc(Driver d) {
+    public static String driverDesc(Driver d) {
         if (d == null) return "车辆信息可以在订单里查看";
         String who = d.getName() == null || d.getName().isBlank() ? "司机" : d.getName().charAt(0) + "师傅";
         return who + "，" + nz(d.getCarColor()) + nz(d.getCarModel()) + "，车牌 " + nz(d.getCarPlate());
