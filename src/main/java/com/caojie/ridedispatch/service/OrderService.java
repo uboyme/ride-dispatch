@@ -208,8 +208,7 @@ public class OrderService {
         eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
     }
 
-    // maxFee：乘客在取消卡上看到的取消费，实际费用超过它就不取消；null 表示不检查
-    // 乘客取消订单
+    // 乘客取消订单。maxFee：他在取消卡上看到的取消费，实际费用超过它就不取消；null 表示不检查
     @Transactional
     public RideOrder cancel(Long orderId, Long passengerId, BigDecimal maxFee) {
         RideOrder order = orderMapper.selectById(orderId);
@@ -218,6 +217,7 @@ public class OrderService {
             throw new BizException(ErrorCode.ORDER_NOT_FOUND);
         }
         OrderStatus status = order.getStatus();
+        // 重复点"确认取消"：已经被他自己取消了，直接返回这一单，不报错
         if (status == OrderStatus.CANCELLED && order.getCancelBy() == CancelBy.PASSENGER) return order;
         if (!status.canCancel()) throw new BizException(ErrorCode.ORDER_STATUS_CONFLICT, "当前状态不能取消");
 
@@ -305,7 +305,8 @@ public class OrderService {
         }
     }
 
-    // 计算取消费：状态决定能不能取消，时间决定收不收钱
+    // 计算取消费：状态决定能不能取消，时间决定收不收钱。
+    // 助手的取消卡（TripQuery）和真正取消用的是同一个算法，两边不会对不上
     public BigDecimal quoteCancelFee(RideOrder order) {
         LocalDateTime now = LocalDateTime.now();
         OrderStatus status = order.getStatus();

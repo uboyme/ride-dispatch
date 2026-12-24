@@ -219,7 +219,7 @@ public class AssistantService {
     }
 
     // 附近没车时，下单前就说清楚：范围多大、等不到会怎样、等的时候能不能反悔。
-    // 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 calcCancelFee
+    // 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 quoteCancelFee
     static String cardText(ConfirmCard card, RideDispatchProperties p) {
         if (card.nearbyCount() > 0) {
             return "确认一下行程：";

@@ -43,10 +43,12 @@ public class OrderController {
         return Result.ok(orderService.getForPassenger(id, user.id()));
     }
 
-    @Operation(summary = "乘客取消订单", description = "待派单、已派单免费；接单 3 分钟后或司机到达后取消收 5 元；行程中不能取消")
+    @Operation(summary = "乘客取消订单", description = "待派单、已派单免费；接单 3 分钟后或司机到达后取消收 5 元；行程中不能取消。"
+            + "maxFee 传乘客看到的取消费，实际更高时不取消、返回 40906")
     @RequireRole(Role.PASSENGER)
     @PostMapping("/{id}/cancel")
-    public Result<RideOrder> cancel(CurrentUser user, @PathVariable Long id, @RequestParam(required = false) BigDecimal maxFee) {
+    public Result<RideOrder> cancel(CurrentUser user, @PathVariable Long id,
+                                    @RequestParam(required = false) BigDecimal maxFee) {
         return Result.ok(orderService.cancel(id, user.id(), maxFee));
     }
 
