@@ -22,6 +22,7 @@ public enum ErrorCode {
     ORDER_CHANGED(40903, HttpStatus.CONFLICT, "订单状态已变化，请刷新后重试"),
     PHONE_ALREADY_REGISTERED(40904, HttpStatus.CONFLICT, "手机号已注册"),
     PASSENGER_HAS_ONGOING_ORDER(40905, HttpStatus.CONFLICT, "你还有进行中的订单"),
+    CANCEL_FEE_CHANGED(40906, HttpStatus.CONFLICT, "取消费有变化，请重新确认"),
     UNSUPPORTED_MEDIA_TYPE(41500, HttpStatus.UNSUPPORTED_MEDIA_TYPE, "请求体必须是 JSON 格式"),
     LLM_BAD_OUTPUT(42201, HttpStatus.UNPROCESSABLE_ENTITY, "没听懂这句话，换个说法试试"),
     TOO_MANY_REQUESTS(42900, HttpStatus.TOO_MANY_REQUESTS, "操作太频繁，请稍后再试"),

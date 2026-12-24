@@ -208,20 +208,24 @@ public class OrderService {
         eventPublisher.publishEvent(new DriverStatusChangedEvent(driverId));
     }
 
-
+    // maxFee：乘客在取消卡上看到的取消费，实际费用超过它就不取消；null 表示不检查
     // 乘客取消订单
     @Transactional
-    public RideOrder cancel(Long orderId, Long passengerId) {
+    public RideOrder cancel(Long orderId, Long passengerId, BigDecimal maxFee) {
         RideOrder order = orderMapper.selectById(orderId);
         // 只能取消自己的订单
         if (order == null || !order.getPassengerId().equals(passengerId)) {
             throw new BizException(ErrorCode.ORDER_NOT_FOUND);
         }
         OrderStatus status = order.getStatus();
+        if (status == OrderStatus.CANCELLED && order.getCancelBy() == CancelBy.PASSENGER) return order;
         if (!status.canCancel()) throw new BizException(ErrorCode.ORDER_STATUS_CONFLICT, "当前状态不能取消");
 
-        BigDecimal fee = calcCancelFee(order);
-
+        BigDecimal fee = quoteCancelFee(order);
+        // 看卡时免费、点下去时刚好过了免费时间：不能悄悄多收，让他看到新价格再决定
+        if (maxFee != null && fee.compareTo(maxFee) > 0) {
+            throw new BizException(ErrorCode.CANCEL_FEE_CHANGED);
+        }
         // 条件更新：状态必须还是刚才读到的那个
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<RideOrder>()
                 .set(RideOrder::getStatus, OrderStatus.CANCELLED)
@@ -302,7 +306,7 @@ public class OrderService {
     }
 
     // 计算取消费：状态决定能不能取消，时间决定收不收钱
-    private BigDecimal calcCancelFee(RideOrder order) {
+    public BigDecimal quoteCancelFee(RideOrder order) {
         LocalDateTime now = LocalDateTime.now();
         OrderStatus status = order.getStatus();
         if (status.hasFreeCancellationWindow()
@@ -324,5 +328,12 @@ public class OrderService {
             throw new BizException(ErrorCode.ORDER_NOT_FOUND);
         }
         return order;
+    }
+
+    // 乘客当前进行中的订单，没有返回 null。唯一索引 uk_ongoing_passenger 保证最多一单
+    public RideOrder currentOrderOfPassenger(long passengerId) {
+        return orderMapper.selectOne(new LambdaQueryWrapper<RideOrder>()
+                .eq(RideOrder::getPassengerId, passengerId)
+                .notIn(RideOrder::getStatus, OrderStatus.COMPLETED, OrderStatus.CANCELLED));
     }
 }
