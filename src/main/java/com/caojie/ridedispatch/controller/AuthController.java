@@ -8,6 +8,8 @@ import com.caojie.ridedispatch.common.Result;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.dto.AdminLoginRequest;
 import com.caojie.ridedispatch.dto.LoginResponse;
+import com.caojie.ridedispatch.entity.Passenger;
+import com.caojie.ridedispatch.mapper.PassengerMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDateTime;
 
 @Tag(name = "登录", description = "演示用：乘客游客登录、管理员密码登录")
 @RestController
@@ -25,12 +28,9 @@ import java.security.MessageDigest;
 @RequiredArgsConstructor
 public class AuthController {
 
-    private static final String PASSENGER_SEQ = "passenger:id:seq";
-    // 游客 id 从 200 万开始，避开测试和压测里手写的乘客 id（1001、999xxx 这些）
-    private static final long GUEST_ID_BASE = 2_000_000L;
 
     private final TokenStore tokenStore;
-    private final StringRedisTemplate redis;
+    private final PassengerMapper passengerMapper;
     private final AuthProperties props;
     private final RateLimiter rateLimiter;
     private final RideDispatchProperties appProps;
@@ -42,8 +42,12 @@ public class AuthController {
         // 按 IP 限：游客登录是公开的，不限的话一个人能无限换乘客身份，绕过按乘客算的助手限流
         var limit = appProps.rateLimit();
         rateLimiter.check("guest:" + request.getRemoteAddr(), limit.guestLoginCapacity(), limit.guestLoginPerSecond());
-        long id = GUEST_ID_BASE + redis.opsForValue().increment(PASSENGER_SEQ);
-        return Result.ok(login(new CurrentUser(Role.PASSENGER, id)));
+        // id 由 MySQL 自增主键分配，不能用 Redis 计数器：Redis 没开持久化，一重启就从头数，
+        // 新游客会拿到别人用过的 id，看到那个人的订单
+        Passenger p = new Passenger();
+        p.setCreatedAt(LocalDateTime.now());
+        passengerMapper.insert(p);   // 插入后 MyBatis-Plus 会把自增的 id 填回 p
+        return Result.ok(login(new CurrentUser(Role.PASSENGER, p.getId())));
     }
 
     @Operation(summary = "管理员登录", description = "密码来自环境变量 ADMIN_PASSWORD；没配置时不开放")
