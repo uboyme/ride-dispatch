@@ -43,6 +43,9 @@ public class ReActAgent {
     // 降级回复写死：这时模型已经靠不住了，不再让它说话
     static final String DEGRADED = "这个问题我一下子答不全，你可以分开问我，比如\"司机到哪了\"\"取消要钱吗\"。";
 
+    private static final String CHECK_FAILED =
+            "【系统提醒】你刚才的回答里有查不到出处的数字，没有发给乘客。请先调用工具，再照抄工具结果里的数字重新回答。";
+
     private static final String SYSTEM_PROMPT = """
         你是网约车平台的叫车助手，回答乘客关于当前行程、取消费和平台规则的问题。
         规则：
@@ -63,8 +66,9 @@ public class ReActAgent {
     private final RuleBook ruleBook;
     private final RideDispatchProperties props;
 
-    // steps：每次查询的工具、参数和结果，按顺序记下来，回答错了能看出是哪一步的问题
-    public record Answer(String text, boolean degraded, List<String> steps, int modelCalls, long ms,
+    // steps：每次查询的工具、参数和结果，按顺序记下来，回答错了能看出是哪一步的问题。
+    // rejected：有几次回答因为数字没有出处被打回。最后答对了也要知道它中间编过
+    public record Answer(String text, boolean degraded, int rejected, List<String> steps, int modelCalls, long ms,
                          int promptTokens, int completionTokens) {}
 
     public ReActAgent(ChatModel chatModel, LlmGate llmGate, TripQuery tripQuery, RuleBook ruleBook,
@@ -77,6 +81,11 @@ public class ReActAgent {
     }
 
     public Answer answer(long passengerId, String question) {
+        return answer(passengerId, question, true);
+    }
+
+    // checkNumbers 只有对比实验才会关掉，用来测出不核对时模型会编多少
+    Answer answer(long passengerId, String question, boolean checkNumbers) {
         long t0 = System.nanoTime();
         // 工具每次请求新建一份，乘客 id 来自 token，在这里就定死
         List<ToolCallback> tools = List.of(ToolCallbacks.from(
@@ -92,7 +101,8 @@ public class ReActAgent {
 
         List<String> steps = new ArrayList<>();
         Set<String> asked = new HashSet<>();   // 已经查过的"工具 + 参数"
-        int modelCalls = 0, in = 0, out = 0;
+        StringBuilder facts = new StringBuilder();   // 工具返回的全部文字，核对数字用
+        int modelCalls = 0, rejected = 0, in = 0, out = 0;
         String text = null;                    // 一直为空就是没答出来，最后降级
 
         while (modelCalls < MAX_MODEL_CALLS && msSince(t0) < TIME_BUDGET_MS) {
@@ -106,14 +116,22 @@ public class ReActAgent {
             if (response.getResult() == null) break;
             AssistantMessage reply = response.getResult().getOutput();
             if (!reply.hasToolCalls()) {       // 不再查东西，说的就是最终回答
-                text = reply.getText();
-                break;
+                if (!checkNumbers || NumberCheck.grounded(reply.getText(), question, facts.toString())) {
+                    text = reply.getText();
+                    break;
+                }
+                // 编的那句话不放回 messages：模型看到了，下一轮可能照着再说一遍
+                rejected++;
+                log.warn("ReAct 的回答有数字查不到出处，打回重答 passengerId={} 回答={}", passengerId, reply.getText());
+                messages.add(new UserMessage(CHECK_FAILED));
+                continue;                      // 打回也占一次模型调用，所以不会没完没了
             }
             // 模型只是"说"它想查什么，真正执行的是这里的代码
             List<ToolResponseMessage.ToolResponse> results = new ArrayList<>();
             for (AssistantMessage.ToolCall call : reply.getToolCalls()) {
                 String result = run(call, tools, asked, steps.size());
                 steps.add(call.name() + call.arguments() + " → " + result);
+                facts.append(result).append('\n');
                 results.add(new ToolResponseMessage.ToolResponse(call.id(), call.name(), result));
             }
             messages.add(reply);
@@ -122,7 +140,7 @@ public class ReActAgent {
 
         boolean degraded = text == null || text.isBlank();
         if (degraded) log.warn("ReAct 没有得出回答，已降级 passengerId={} 模型调用 {} 次 steps={}", passengerId, modelCalls, steps);
-        return new Answer(degraded ? DEGRADED : text.strip(), degraded, steps, modelCalls, msSince(t0), in, out);
+        return new Answer(degraded ? DEGRADED : text.strip(), degraded, rejected, steps, modelCalls, msSince(t0), in, out);
     }
 
     // 执行一次工具。不管出什么情况都返回一句话给模型，不抛异常：模型看到了可以换个办法，或者如实告诉乘客
