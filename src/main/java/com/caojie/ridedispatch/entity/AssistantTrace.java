@@ -21,6 +21,7 @@ public class AssistantTrace {
     private String promptVersion;
     private String modelInput;
     private String modelOutput;
+    private String agent;
     private String outcome;
     private String cardId;
     private String replyText;

@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant;
 
+import com.caojie.ridedispatch.assistant.agent.ReActAgent;
 import com.caojie.ridedispatch.assistant.amap.Place;
 import com.caojie.ridedispatch.assistant.fare.FareEstimator;
 import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
@@ -47,6 +48,7 @@ class AssistantServiceSelfLocationTest {
     @Mock private TraceRecorder traceRecorder;
     @Mock private TripQuery tripQuery;
     @Mock private RuleBook ruleBook;
+    @Mock private ReActAgent reActAgent;
 
     @Test
     void selfLocationIsNeverSearched() {
@@ -59,7 +61,7 @@ class AssistantServiceSelfLocationTest {
                 .thenReturn(new Resolution.Resolved(new Place("国贸", "朝阳区", 116.46, 39.91)));
 
         AssistantService service = new AssistantService(extractor, placeResolver, fareEstimator,
-                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook);
+                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook, reActAgent);
         AssistantReply reply = service.chat(PASSENGER, "从我这里去国贸", null);
 
         verify(placeResolver, never()).resolve("我这里");   // 关键：没拿"我这里"去搜
@@ -76,7 +78,7 @@ class AssistantServiceSelfLocationTest {
                 .thenReturn(new IntentExtractor.Extraction(wrong, "mock", "", 0, null, null));
 
         AssistantService service = new AssistantService(extractor, placeResolver, fareEstimator,
-                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook);
+                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook, reActAgent);
         AssistantReply reply = service.chat(PASSENGER, "去公司", null);
 
         verify(placeResolver, never()).resolve(anyString());   // 关键：什么都没拿去搜

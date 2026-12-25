@@ -37,11 +37,11 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static java.util.stream.Collectors.joining;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -51,7 +51,8 @@ import static org.mockito.Mockito.when;
 
 // 对比实验：同一批混合问题，工作流 vs ReAct，看谁答得全、谁会编、多慢、多贵。
 // 四组用同样的题、同样的假行程、同样的规则库，只有做法不同。每道题四组挨着跑，网络快慢对大家一样。
-// 环境变量：RUN_COMPARE=true 才跑；EVAL_RUNS 每题跑几次（默认 3）；STRONG_MODEL 第四组用的模型
+// 环境变量：RUN_COMPARE=true 才跑；EVAL_RUNS 每题跑几次（默认 3）；STRONG_MODEL 第四组用的模型；
+// COMPARE_SET=holdout 或 holdout2：用留出题，只比工作流和混合方案。两批用过一次就不再是留出题了
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "ride-dispatch.rate-limit.daily-llm-calls=0")
 @EnabledIfEnvironmentVariable(named = "RUN_COMPARE", matches = "true")
@@ -59,13 +60,16 @@ class CompareEvalTest {
 
     private static final int RUNS = Integer.parseInt(env("EVAL_RUNS", "3"));
     private static final String STRONG_MODEL = env("STRONG_MODEL", "qwen3.7-plus");
+    private static final String SET = env("COMPARE_SET", "cases");
+    private static final boolean HOLDOUT = !"cases".equals(SET);
 
     // 单价：元 / 百万 token，百炼原价
     private enum Arm {
         WORKFLOW("工作流", 0.8, 2.0),
         REACT_BARE("裸 ReAct", 0.8, 2.0),
         REACT("ReAct + 数字核对", 0.8, 2.0),
-        REACT_STRONG("ReAct + 数字核对 + " + STRONG_MODEL, 2.0, 8.0);
+        REACT_STRONG("ReAct + 数字核对 + " + STRONG_MODEL, 2.0, 8.0),
+        HYBRID("混合方案（线上）", 0.8, 2.0);
 
         final String label;
         final double inPrice, outPrice;
@@ -93,13 +97,13 @@ class CompareEvalTest {
 
     @Test
     void compare() throws IOException {
-        List<CompareCase> cases = CompareCaseTest.load();
+        List<CompareCase> cases = CompareCaseTest.load("compare-" + SET);
         List<Run> runs = new ArrayList<>();
         llmCircuitBreaker.transitionToDisabledState();   // 偶发超时不能让后面的题全部秒失败
         try {
             for (int i = 0; i < RUNS; i++) {
                 for (CompareCase c : cases) {
-                    for (Arm arm : Arm.values()) runs.add(runOnce(arm, c));
+                    for (Arm arm : arms()) runs.add(runOnce(arm, c));
                 }
                 System.out.println("第 " + (i + 1) + " / " + RUNS + " 遍完成");
             }
@@ -115,11 +119,17 @@ class CompareEvalTest {
         System.out.println("完整报告（含每条回答原文）：" + file.toAbsolutePath());
     }
 
+    private static List<Arm> arms() {
+        return HOLDOUT ? List.of(Arm.WORKFLOW, Arm.HYBRID)
+                : List.of(Arm.WORKFLOW, Arm.REACT_BARE, Arm.REACT, Arm.REACT_STRONG);
+    }
+
     private Run runOnce(Arm arm, CompareCase c) {
         long t0 = System.nanoTime();
         try {
             return switch (arm) {
-                case WORKFLOW -> workflow(c);
+                case WORKFLOW -> service(arm, c, givesUp());
+                case HYBRID -> service(arm, c, new ReActAgent(chatModel, llmGate, scene(c.scene()), ruleBook, props));
                 case REACT_BARE -> react(arm, c, chatModel, false);
                 case REACT -> react(arm, c, chatModel, true);
                 case REACT_STRONG -> react(arm, c, strongModel(), true);
@@ -131,8 +141,16 @@ class CompareEvalTest {
         }
     }
 
-    // 工作流：走线上那个 AssistantService，只把行程换成假的。会话每次都是新的
-    private Run workflow(CompareCase c) {
+    // 永远答不出来的 ReAct：这样 AssistantService 就总是退回固定流程的答案，也就是纯工作流
+    private static ReActAgent givesUp() {
+        ReActAgent agent = mock(ReActAgent.class);
+        when(agent.answer(anyLong(), anyString(), anyLong()))
+                .thenReturn(new ReActAgent.Answer("", true, 0, List.of(), 0, 0, 0, 0));
+        return agent;
+    }
+
+    // 走线上那个 AssistantService，只把行程换成假的。会话每次都是新的
+    private Run service(Arm arm, CompareCase c, ReActAgent agent) {
         AssistantStore store = mock(AssistantStore.class);
         when(store.loadSession(anyLong())).thenReturn(Session.empty());
         PlaceResolver places = mock(PlaceResolver.class);
@@ -144,19 +162,31 @@ class CompareEvalTest {
             return null;
         }).when(recorder).record(any());
 
+        TripQuery trip = scene(c.scene());
         AssistantService service = new AssistantService(extractor, places, mock(FareEstimator.class),
-                mock(NearbyDrivers.class), store, mock(OrderService.class), props, recorder, scene(c.scene()), ruleBook);
+                mock(NearbyDrivers.class), store, mock(OrderService.class), props, recorder, trip, ruleBook, agent);
         long t0 = System.nanoTime();
         String text = service.chat(1L, c.text(), null).text();
         long ms = (System.nanoTime() - t0) / 1_000_000;
+
         IntentExtractor.Extraction e = trace[0].getExtraction();
-        List<String> steps = List.of("意图 " + (e.intent() == null ? null : e.intent().intents() + "，规则问题 " + e.intent().ruleQuestion()));
-        return new Run(Arm.WORKFLOW, c, text, steps, false, false, false, 0, 1, ms, n(e.promptTokens()), n(e.completionTokens()));
+        ReActAgent.Answer a = trace[0].getAgent();
+        List<String> steps = new ArrayList<>();
+        steps.add("意图 " + (e.intent() == null ? null : e.intent().intents() + "，规则问题 " + e.intent().ruleQuestion())
+                + "，结局 " + trace[0].getOutcome());
+        boolean answered = a != null && !a.degraded();   // 话是 ReAct 说的，才需要核对数字
+        if (a != null) steps.addAll(a.steps());
+        return new Run(arm, c, text, steps,
+                answered && !NumberCheck.grounded(text, c.text(), String.join("\n", a.steps())),
+                arm == Arm.HYBRID && a != null && a.degraded(), false,
+                a == null ? 0 : a.rejected(), 1 + (a == null ? 0 : a.modelCalls()), ms,
+                n(e.promptTokens()) + (a == null ? 0 : a.promptTokens()),
+                n(e.completionTokens()) + (a == null ? 0 : a.completionTokens()));
     }
 
     private Run react(Arm arm, CompareCase c, ChatModel model, boolean checkNumbers) {
         ReActAgent.Answer a = new ReActAgent(model, llmGate, scene(c.scene()), ruleBook, props)
-                .answer(1L, c.text(), checkNumbers);
+                .answer(1L, c.text(), ReActAgent.TIME_BUDGET_MS, checkNumbers);
         boolean unsourced = !a.degraded() && !NumberCheck.grounded(a.text(), c.text(), String.join("\n", a.steps()));
         return new Run(arm, c, a.text(), a.steps(), unsourced, a.degraded(), false, a.rejected(), a.modelCalls(),
                 a.ms(), a.promptTokens(), a.completionTokens());
@@ -206,13 +236,14 @@ class CompareEvalTest {
                 .append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")))
                 .append("\n\n").append(cases.size()).append(" 题 × 每题 ").append(RUNS).append(" 次。提示词 ")
                 .append(IntentExtractor.PROMPT_VERSION).append(" / ").append(ReActAgent.PROMPT_VERSION).append("\n\n");
-        sb.append("| 组 | 答全率 | 并列题 | 绕弯题 | 有数字查不到出处 | 打回 | 降级 | 出错 | 平均调模型 | P50 / P95 | 平均 token 入 / 出 | 每题约（元） |\n");
-        sb.append("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-        for (Arm arm : Arm.values()) {
+        List<String> groups = cases.stream().map(CompareCase::group).distinct().toList();
+        sb.append("| 组 | 答全率 | ").append(String.join(" | ", groups)).append(" | 有数字查不到出处 | 打回 | 降级 | 出错 | 平均调模型 | P50 / P95 | 平均 token 入 / 出 | 每题约（元） |\n");
+        sb.append("|---|---|").append("---|".repeat(groups.size() + 8)).append('\n');
+        for (Arm arm : arms()) {
             List<Run> rs = runs.stream().filter(r -> r.arm() == arm).toList();
             long[] ms = rs.stream().mapToLong(Run::ms).sorted().toArray();
-            sb.append(String.format("| %s | **%s** | %s | %s | %d | %d | %d | %d | %.1f | %d / %d ms | %.0f / %.0f | %.5f |%n",
-                    arm.label, rate(rs), rate(group(rs, "并列")), rate(group(rs, "绕弯")),
+            sb.append(String.format("| %s | **%s** | %s | %d | %d | %d | %d | %.1f | %d / %d ms | %.0f / %.0f | %.5f |%n",
+                    arm.label, rate(rs), groups.stream().map(g -> rate(group(rs, g))).collect(joining(" | ")),
                     rs.stream().filter(Run::unsourced).count(),
                     rs.stream().mapToInt(Run::rejected).sum(),
                     rs.stream().filter(Run::degraded).count(),
@@ -224,11 +255,11 @@ class CompareEvalTest {
                     rs.stream().mapToDouble(Run::cost).average().orElse(0)));
         }
         sb.append("\n每题答全几次：\n\n| 题 | 乘客说 |");
-        Arrays.stream(Arm.values()).forEach(a -> sb.append(' ').append(a.label).append(" |"));
-        sb.append("\n|---|---|").append("---|".repeat(Arm.values().length)).append('\n');
+        arms().forEach(a -> sb.append(' ').append(a.label).append(" |"));
+        sb.append("\n|---|---|").append("---|".repeat(arms().size())).append('\n');
         for (CompareCase c : cases) {
             sb.append("| ").append(c.id()).append(" | ").append(c.text()).append(" |");
-            for (Arm arm : Arm.values()) {
+            for (Arm arm : arms()) {
                 sb.append(' ').append(runs.stream().filter(r -> r.arm() == arm && r.c() == c && r.complete()).count())
                         .append(" / ").append(RUNS).append(" |");
             }
@@ -242,7 +273,7 @@ class CompareEvalTest {
         for (CompareCase c : cases) {
             sb.append("\n### ").append(c.id()).append("（").append(c.group()).append("，").append(c.scene()).append("）")
                     .append(c.text()).append('\n');
-            for (Arm arm : Arm.values()) {
+            for (Arm arm : arms()) {
                 sb.append("\n**").append(arm.label).append("**\n");
                 runs.stream().filter(r -> r.arm() == arm && r.c() == c).forEach(r -> {
                     sb.append("- ").append(r.complete() ? "✅" : "❌").append(r.unsourced() ? "【数字没出处】" : "")

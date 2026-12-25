@@ -5,8 +5,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-// 核对回答里的数字有没有出处。提示词写了"不要猜"，模型仍然会不查就编一个取消费，所以由代码再核对一遍。
-// 只管阿拉伯数字：写成"三块钱"、或者"司机马上到"这种不带数字的瞎话，这里拦不住
+// 评测用：回答里有没有在工具结果里找不到的数字。只统计，不拦截。
+// 曾经用在线上拦截，结果误伤了模型算对的数字，线上改成只拦"没查就说数字"（ReActAgent.madeUpNumber）。
+// 只管阿拉伯数字：写成"三块钱"、或者"司机马上到"这种不带数字的瞎话，这里看不出来
 final class NumberCheck {
 
     private static final Pattern NUMBER = Pattern.compile("[0-9]+(?:\\.[0-9]+)?");

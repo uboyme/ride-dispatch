@@ -86,6 +86,9 @@ public class TraceRecorder {
             fillModel(row, t.getExtraction());
         }
 
+        // 查了什么、打回几次、用了多少 token，整个存成 JSON：排查时要一起看，不需要逐列查询
+        row.setAgent(t.getAgent() == null ? null : json.writeValueAsString(t.getAgent()));
+
         row.setMapMs(t.getMapMs() == null ? null : t.getMapMs().intValue());
         row.setTotalMs((int) t.getTotalMs());
         row.setOutcome(t.getOutcome() == null ? null : t.getOutcome().name());
