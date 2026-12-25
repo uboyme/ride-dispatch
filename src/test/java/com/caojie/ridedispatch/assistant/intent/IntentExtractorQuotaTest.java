@@ -1,6 +1,7 @@
 package com.caojie.ridedispatch.assistant.intent;
 
 import com.caojie.ridedispatch.assistant.AssistantProperties;
+import com.caojie.ridedispatch.assistant.llm.LlmGate;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.DailyQuota;
@@ -42,8 +43,8 @@ class IntentExtractorQuotaTest {
         var props = new RideDispatchProperties(
                 new BigDecimal("5.00"), 3, 3.0, 10, "driver:geo:", 15, 5, 30, 300, 24, 30, rateLimit);
 
-        IntentExtractor extractor = new IntentExtractor(builder, quota, props,
-                new AssistantProperties(8, Duration.ofSeconds(2)), CircuitBreaker.ofDefaults("test"));
+        IntentExtractor extractor = new IntentExtractor(builder, new LlmGate(quota, props,
+                new AssistantProperties(8, Duration.ofSeconds(2)), CircuitBreaker.ofDefaults("test")));
 
         assertThatThrownBy(() -> extractor.extract("去国贸", Session.empty()))
                 .isInstanceOfSatisfying(BizException.class, e ->
