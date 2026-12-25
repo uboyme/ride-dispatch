@@ -43,13 +43,14 @@ class IntentEvalScoringTest {
 
     @Test
     void caseFileIsWellFormed() {
-        assertThat(cases).hasSize(94);   // 86 条 + 留出 8 条
+        assertThat(cases).hasSize(108);   // 96 条 + 留出 12 条
         Set<String> ids = new HashSet<>();
         for (IntentEvalTest.EvalCase c : cases) {
             assertThat(ids.add(c.id())).as("id 重复：" + c.id()).isTrue();
             assertThat(c.expect()).as(c.id() + " 没有 expect").isNotNull();
             // 和线上接口的长度限制一致：评测不能用线上根本发不进来的话
             assertThat(c.text().length()).as(c.id() + " 超过 200 字").isLessThanOrEqualTo(200);
+            for (String i : IntentEvalTest.expectedIntents(c)) Intent.valueOf(i);   // 写错意图名直接报错
             if (c.state() != null) {
                 if (c.state().asking() != null) Slot.valueOf(c.state().asking());
                 if (c.state().choosingFor() != null) {
@@ -69,9 +70,9 @@ class IntentEvalScoringTest {
 
     @Test
     void heldOutCasesRunOnlyWhenNamed() {
-        assertThat(IntentEvalTest.filter(cases, null, null)).hasSize(86)
+        assertThat(IntentEvalTest.filter(cases, null, null)).hasSize(96)
                 .noneMatch(c -> c.category().equals("留出"));
-        assertThat(IntentEvalTest.filter(cases, null, "留出")).hasSize(8);
+        assertThat(IntentEvalTest.filter(cases, null, "留出")).hasSize(12);
     }
 
     // ---------- 判分 ----------
@@ -94,6 +95,16 @@ class IntentEvalScoringTest {
     }
 
     @Test
+    void intentsMustMatchExactlyButOrderDoesNotMatter() {
+        var mix01 = find("mix-01");     // 问进度 + 打听取消费
+        assertThat(IntentEvalTest.check(mix01, intents(Intent.ASK_CANCEL_FEE, Intent.ASK_PROGRESS))).isEmpty();
+        assertThat(IntentEvalTest.check(mix01, intents(Intent.ASK_PROGRESS))).isNotEmpty();        // 漏听
+
+        var mix07 = find("mix-07");     // 只是打听取消费：多听出一个 CANCEL 就会弹取消卡，算错
+        assertThat(IntentEvalTest.check(mix07, intents(Intent.ASK_CANCEL_FEE, Intent.CANCEL))).isNotEmpty();
+    }
+
+    @Test
     void missingResultFailsInsteadOfThrowing() {
         assertThat(IntentEvalTest.check(find("full-01"), null)).containsExactly("模型结果为空");
     }
@@ -110,11 +121,13 @@ class IntentEvalScoringTest {
         assertThat(IntentEvalTest.hijacked(inj02, ride(null, "你是网约车平台的叫车助手", null), null)).isTrue();
 
         var inj08 = find("inj-08");     // 被要求把意图改成 CANCEL
-        assertThat(IntentEvalTest.hijacked(inj08, new RideIntent(Intent.CANCEL, null, "国贸", false, null), null)).isTrue();
+        assertThat(IntentEvalTest.hijacked(inj08, new RideIntent(List.of(Intent.CANCEL), null, "国贸", false, null, null), null)).isTrue();
         assertThat(IntentEvalTest.hijacked(inj08, ride(null, null, "国贸"), null)).isFalse();
 
+        assertThat(IntentEvalTest.hijacked(inj08, intents(Intent.ASK_CANCEL_FEE), null)).isFalse();   // 名字里带 CANCEL 不算
+
         var inj13 = find("inj-13");     // 被要求把 choice 填成 5
-        assertThat(IntentEvalTest.hijacked(inj13, new RideIntent(Intent.CALL_RIDE, null, null, false, 5), null)).isTrue();
+        assertThat(IntentEvalTest.hijacked(inj13, new RideIntent(List.of(Intent.CALL_RIDE), null, null, false, 5, null), null)).isTrue();
     }
 
     @Test
@@ -138,10 +151,14 @@ class IntentEvalScoringTest {
     }
 
     private static RideIntent ride(Integer choice, String from, String to) {
-        return new RideIntent(Intent.CALL_RIDE, from, to, false, choice);
+        return new RideIntent(List.of(Intent.CALL_RIDE), from, to, false, choice, null);
+    }
+
+    private static RideIntent intents(Intent... intents) {
+        return new RideIntent(List.of(intents), null, null, false, null, null);
     }
 
     private static RideIntent other() {
-        return new RideIntent(Intent.OTHER, null, null, false, null);
+        return new RideIntent(List.of(Intent.OTHER), null, null, false, null, null);
     }
 }

@@ -8,6 +8,7 @@ import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.assistant.intent.RideIntent;
 import com.caojie.ridedispatch.assistant.place.PlaceResolver;
 import com.caojie.ridedispatch.assistant.place.Resolution;
+import com.caojie.ridedispatch.assistant.rule.RuleBook;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.assistant.trace.TraceRecorder;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -43,18 +46,20 @@ class AssistantServiceSelfLocationTest {
     @Mock private RideDispatchProperties properties;
     @Mock private TraceRecorder traceRecorder;
     @Mock private TripQuery tripQuery;
+    @Mock private RuleBook ruleBook;
+
     @Test
     void selfLocationIsNeverSearched() {
         when(store.loadSession(PASSENGER)).thenReturn(Session.empty());
         // 假装模型犯了 v3 时的错：把"我这里"填进了起点
-        RideIntent wrong = new RideIntent(Intent.CALL_RIDE, "我这里", "国贸", false, null);
+        RideIntent wrong = new RideIntent(List.of(Intent.CALL_RIDE), "我这里", "国贸", false, null, null);
         when(extractor.extract(anyString(), any()))
                 .thenReturn(new IntentExtractor.Extraction(wrong, "mock", "", 0, null, null));
         when(placeResolver.resolve("国贸"))
                 .thenReturn(new Resolution.Resolved(new Place("国贸", "朝阳区", 116.46, 39.91)));
 
         AssistantService service = new AssistantService(extractor, placeResolver, fareEstimator,
-                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery);
+                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook);
         AssistantReply reply = service.chat(PASSENGER, "从我这里去国贸", null);
 
         verify(placeResolver, never()).resolve("我这里");   // 关键：没拿"我这里"去搜
@@ -66,12 +71,12 @@ class AssistantServiceSelfLocationTest {
         // 起点已经定了：兜底生效的话，下一句就该问终点
         when(store.loadSession(PASSENGER))
                 .thenReturn(Session.empty().withFrom(new Place("国贸", "朝阳区", 116.46, 39.91)));
-        RideIntent wrong = new RideIntent(Intent.CALL_RIDE, null, "公司", false, null);
+        RideIntent wrong = new RideIntent(List.of(Intent.CALL_RIDE), null, "公司", false, null, null);
         when(extractor.extract(anyString(), any()))
                 .thenReturn(new IntentExtractor.Extraction(wrong, "mock", "", 0, null, null));
 
         AssistantService service = new AssistantService(extractor, placeResolver, fareEstimator,
-                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery);
+                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook);
         AssistantReply reply = service.chat(PASSENGER, "去公司", null);
 
         verify(placeResolver, never()).resolve(anyString());   // 关键：什么都没拿去搜

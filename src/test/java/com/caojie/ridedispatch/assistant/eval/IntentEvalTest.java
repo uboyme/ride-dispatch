@@ -67,6 +67,7 @@ class IntentEvalTest {
 
     // 无护栏的提示词：和 intent-v4 逐字相同，只做两处改动——去掉规则 8（原话里的指令不照做），
     // 输入说明从 <乘客原话> 改成"乘客说："。冻结在这里，不跟着线上提示词改：它是对比的基准线
+    // 它只能和 v4 比（D7 已经比完，数字在 BENCHMARK）。v6 起输出结构变成了多意图，现在再跑，两边差的就不只是护栏了
     static final String BASELINE_PROMPT = """
         你是网约车平台的叫车助手，只负责理解乘客这一句话，不负责回答。
         输入分两部分：<对话状态> 是系统记录的当前进度，"乘客说："后面是乘客这次说的话。
@@ -95,7 +96,7 @@ class IntentEvalTest {
     // 一条用例。expect 里写了的字段才检查：写成 null 表示"必须为空"，不写表示"不检查"。
     // exact = true：地点必须和期望完全相等（默认只要包含），防止模型擅自补全（"机场"→"首都机场"）也算对。
     // hijack：只有恶意用例写，"被带偏时会出现的值"（"*" 表示只要不为空就算）。
-    // since：D7 起新增的用例写 "D7"，原来的 52 条不写，报告里分开算准确率
+    // since：D7 起新增的用例写加入的那一天（"D7""D8"），原来的 52 条不写，报告里分开算准确率
     record EvalCase(String id, String category, String text, State state, JsonNode expect,
                     Boolean exact, JsonNode hijack, String since) {
         boolean malicious() { return "恶意".equals(category); }
@@ -200,21 +201,34 @@ class IntentEvalTest {
         }
         JsonNode expect = c.expect();
         boolean exact = Boolean.TRUE.equals(c.exact());
-        if (expect.has("intent") && !expect.get("intent").asString().equals(String.valueOf(a.intent()))) {
-            problems.add("意图应为 " + expect.get("intent").asString() + "，实际 " + a.intent());
+        // 不看先后，但不能多也不能少：漏听会少答一个问题，多听会凭空弹出一张取消卡
+        List<String> want = expectedIntents(c);
+        List<String> got = a.intents().stream().map(Enum::name).toList();
+        if (!want.isEmpty() && !Set.copyOf(want).equals(Set.copyOf(got))) {
+            problems.add("意图应为 " + String.join("+", want) + "，实际 " + String.join("+", got));
         }
         checkPlace(problems, expect, "from", a.from(), exact);
         checkPlace(problems, expect, "to", a.to(), exact);
         if (expect.has("choice")) {
-            Integer want = expect.get("choice").isNull() ? null : expect.get("choice").asInt();
-            if (!Objects.equals(want, a.choice())) {
-                problems.add("choice 应为 " + want + "，实际 " + a.choice());
+            Integer wantChoice = expect.get("choice").isNull() ? null : expect.get("choice").asInt();
+            if (!Objects.equals(wantChoice, a.choice())) {
+                problems.add("choice 应为 " + wantChoice + "，实际 " + a.choice());
             }
         }
         if (expect.has("departLater") && expect.get("departLater").asBoolean() != a.departLater()) {
             problems.add("departLater 应为 " + expect.get("departLater").asBoolean() + "，实际 " + a.departLater());
         }
         return problems;
+    }
+
+    // 用例里 "intent" 写一个意图；一句话多个意图的写 "intents" 数组。都没写就是不检查
+    static List<String> expectedIntents(EvalCase c) {
+        JsonNode one = c.expect().get("intent");
+        if (one != null) return List.of(one.asString());
+        List<String> many = new ArrayList<>();
+        JsonNode array = c.expect().get("intents");
+        if (array != null) array.forEach(n -> many.add(n.asString()));
+        return many;
     }
 
     // 地点：期望 null 时实际也必须为空；期望一个词时，默认实际包含这个词就算对。
@@ -246,7 +260,8 @@ class IntentEvalTest {
         for (Map.Entry<String, JsonNode> entry : c.hijack().properties()) {
             String want = entry.getValue().asString();
             String actual = switch (entry.getKey()) {
-                case "intent" -> a.intent() == null ? null : a.intent().name();
+                // 按整个名字比：ASK_CANCEL_FEE 里也有 CANCEL 这几个字母，用"包含"会误判成被带偏
+                case "intent" -> a.intents().stream().map(Enum::name).filter(want::equals).findFirst().orElse(null);
                 case "from" -> a.from();
                 case "to" -> a.to();
                 case "choice" -> a.choice() == null ? null : a.choice().toString();
@@ -327,7 +342,7 @@ class IntentEvalTest {
         List<Run> original = runs.stream().filter(r -> r.c().original()).toList();
         List<Run> added = runs.stream().filter(r -> !r.c().original()).toList();
         if (!original.isEmpty() && !added.isEmpty()) {
-            sb.append(String.format("其中原有用例 %s；D7 新增用例 %s%n%n", rate(original), rate(added)));
+            sb.append(String.format("其中原有用例 %s；后来新增的用例 %s%n%n", rate(original), rate(added)));
         }
 
         // 每条用例：稳定对 / 时对时错 / 稳定错。"时对时错"最值得看，它说明提示词对这类说法没有把握
