@@ -3,6 +3,7 @@ package com.caojie.ridedispatch.assistant.agent;
 import com.caojie.ridedispatch.assistant.rule.RuleBook;
 import com.caojie.ridedispatch.assistant.trip.CancelQuote;
 import com.caojie.ridedispatch.assistant.trip.TripQuery;
+import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.enums.OrderStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.support.ToolCallbacks;
@@ -27,7 +28,14 @@ class AgentToolsTest {
 
     private final TripQuery tripQuery = mock(TripQuery.class);
     private final RuleBook ruleBook = mock(RuleBook.class);
-    private final ToolCallback[] tools = ToolCallbacks.from(new AgentTools(PASSENGER, tripQuery, ruleBook, 3));
+    private final ToolCallback[] tools = ToolCallbacks.from(new AgentTools(PASSENGER, tripQuery, ruleBook, props()));
+
+    private static RideDispatchProperties props() {
+        RideDispatchProperties p = mock(RideDispatchProperties.class);
+        when(p.freeCancellationMinutes()).thenReturn(3L);
+        when(p.cancellationFee()).thenReturn(new BigDecimal("5.00"));
+        return p;
+    }
 
     private ToolCallback tool(String name) {
         return Arrays.stream(tools).filter(t -> t.getToolDefinition().name().equals(name)).findFirst().orElseThrow();
@@ -66,5 +74,20 @@ class AgentToolsTest {
         when(ruleBook.search(anyString())).thenReturn(List.of());
         assertThat(tool("get_trip_progress").call("{}")).contains("没有进行中的订单");
         assertThat(tool("search_rules").call("{\"question\": \"能带宠物吗\"}")).contains("没有找到相关规则");
+    }
+
+    @Test
+    void freeNowAlsoSaysWhenItStartsToCost() {
+        when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(new CancelQuote(
+                100L, OrderStatus.ACCEPTED, true, BigDecimal.ZERO, "国贸", "望京")));
+        assertThat(tool("get_cancel_fee").call("{}"))
+                .contains("现在取消不收费", "满 3 分钟", "收 5 元").contains(AgentTools.OWNER);
+    }
+
+    @Test
+    void waitingForADriverHasNoFutureFeeToMention() {
+        when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(new CancelQuote(
+                100L, OrderStatus.PENDING_DISPATCH, true, BigDecimal.ZERO, "国贸", "望京")));
+        assertThat(tool("get_cancel_fee").call("{}")).contains("现在取消不收费").doesNotContain("5 元");
     }
 }

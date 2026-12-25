@@ -182,7 +182,7 @@ class ReActAgentTest {
         assertThat(sent).isEmpty();
     }
 
-    // ---------- 数字必须有出处 ----------
+    // ---------- 没查就不能说数字 ----------
 
     @Test
     void madeUpNumberIsSentBackUntilItLooksItUp() {
@@ -207,6 +207,19 @@ class ReActAgentTest {
 
         assertThat(a.text()).isEqualTo(ReActAgent.DEGRADED);
         assertThat(a.rejected()).isEqualTo(ReActAgent.MAX_MODEL_CALLS);
+    }
+
+    @Test
+    void numbersComputedAfterLookingUpAreAllowed() {
+        // 真实误伤过：3.45 = 2.3 × 1.5，算得对，工具结果里却没有这个数
+        when(ruleBook.search(anyString())).thenReturn(List.of("超出部分每公里 2.3 元；专车是快车的 1.5 倍。"));
+        script.add(wants(call("search_rules", "{\"question\":\"专车每公里多少\"}")));
+        script.add(says("专车每公里3.45元。"));
+
+        ReActAgent.Answer a = agent.answer(PASSENGER, "专车每公里多少", ReActAgent.TIME_BUDGET_MS);
+
+        assertThat(a.text()).isEqualTo("专车每公里3.45元。");
+        assertThat(a.rejected()).isZero();
     }
 
     @Test

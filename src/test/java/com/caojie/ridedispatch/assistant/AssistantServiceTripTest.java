@@ -53,13 +53,16 @@ class AssistantServiceTripTest {
     // 默认没答出来：这个类里原有的用例测的都是固定流程的答案
     private final ReActAgent reActAgent = mock(ReActAgent.class);
     private final TraceRecorder traceRecorder = mock(TraceRecorder.class);
+    private final RideDispatchProperties properties = mock(RideDispatchProperties.class);
     private final AssistantService service = new AssistantService(extractor, mock(PlaceResolver.class),
             mock(FareEstimator.class), mock(NearbyDrivers.class), store, orderService,
-            mock(RideDispatchProperties.class), traceRecorder, tripQuery, ruleBook, reActAgent);
+            properties, traceRecorder, tripQuery, ruleBook, reActAgent);
 
     @BeforeEach
     void agentGivesUpByDefault() {
         agentAnswers("降级的话", true);
+        when(properties.freeCancellationMinutes()).thenReturn(3L);
+        when(properties.cancellationFee()).thenReturn(new BigDecimal("5.00"));
     }
 
     private void agentAnswers(String text, boolean degraded, String... steps) {
@@ -156,7 +159,7 @@ class AssistantServiceTripTest {
                 "帮我取消吧，要扣钱吗", Session.empty());
 
         assertThat(reply.cancel()).isNotNull();
-        assertThat(reply.text()).containsOnlyOnce("现在取消不收费");
+        assertThat(reply.text()).isEqualTo("现在取消不收费。确定要取消吗？");   // 卡上不说以后的价：他马上就要点了
     }
 
     @Test
@@ -216,7 +219,8 @@ class AssistantServiceTripTest {
     void agentGivingUpFallsBackToTheFixedAnswer() {
         when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(FREE));
 
-        assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).isEqualTo("现在取消不收费。");
+        assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text())
+                .contains("现在取消不收费", "收 5 元");   // 只说现在免费不够，还要说什么时候开始收
         assertThat(outcome()).isEqualTo(TraceOutcome.FALLBACK);
     }
 
@@ -226,7 +230,7 @@ class AssistantServiceTripTest {
         when(reActAgent.answer(anyLong(), anyString(), anyLong()))
                 .thenThrow(new BizException(ErrorCode.LLM_CIRCUIT_OPEN));
 
-        assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).isEqualTo("现在取消不收费。");
+        assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).startsWith("现在取消不收费。");
     }
 
     @Test
@@ -251,5 +255,18 @@ class AssistantServiceTripTest {
         say(Intent.OTHER, "今天天气怎么样", Session.empty());
 
         verifyNoInteractions(reActAgent);
+    }
+
+    @Test
+    void unrelatedWordsWithAnOrderAreStillLookedInto() {
+        // 真实发生过："车是什么颜色的，我下楼找找"被判成和叫车无关，一句话打发了
+        when(tripQuery.progress(PASSENGER)).thenReturn(Optional.of(new TripProgress(
+                100L, OrderStatus.ARRIVED, "司机已到达", "白色大众朗逸 京A12345", null, null)));
+
+        assertThat(say(Intent.OTHER, "车是什么颜色的，我下楼找找", Session.empty()).text())
+                .contains("白色大众朗逸");   // ReAct 没答出来，也把这一单的情况告诉他
+
+        agentAnswers("是白色的大众朗逸。", false, "get_trip_progress{} → ……");
+        assertThat(say(Intent.OTHER, "车是什么颜色的，我下楼找找", Session.empty()).text()).isEqualTo("是白色的大众朗逸。");
     }
 }

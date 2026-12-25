@@ -1,6 +1,7 @@
 package com.caojie.ridedispatch.assistant.trip;
 
 import com.caojie.ridedispatch.assistant.fare.FareProperties;
+import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.entity.Driver;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.OrderStatus;
@@ -58,6 +59,12 @@ class TripQueryTest {
         reportedSecondsAgo(3);
     }
 
+    private static RideDispatchProperties props() {
+        RideDispatchProperties p = mock(RideDispatchProperties.class);
+        when(p.freeCancellationMinutes()).thenReturn(3L);
+        return p;
+    }
+
     private void reportedSecondsAgo(int s) {
         when(zset.score(DriverService.HEARTBEAT_KEY, "9"))
                 .thenReturn((double) (System.currentTimeMillis() - s * 1000L));
@@ -98,7 +105,7 @@ class TripQueryTest {
         order.setStatus(OrderStatus.ARRIVED);
         when(orderService.quoteCancelFee(order)).thenReturn(new BigDecimal("5.00"));
         CancelQuote q = query.cancelQuote(PASSENGER).orElseThrow();
-        assertThat(TripReplies.cancel(q, 3)).contains("到上车点", "收 5 元");
+        assertThat(TripReplies.cancel(q, props())).contains("到上车点", "收 5 元");
         verify(orderService, never()).cancel(any(), any(), any());
     }
 

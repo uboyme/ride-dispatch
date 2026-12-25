@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import static java.util.stream.Collectors.joining;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -51,7 +52,7 @@ import static org.mockito.Mockito.when;
 // 对比实验：同一批混合问题，工作流 vs ReAct，看谁答得全、谁会编、多慢、多贵。
 // 四组用同样的题、同样的假行程、同样的规则库，只有做法不同。每道题四组挨着跑，网络快慢对大家一样。
 // 环境变量：RUN_COMPARE=true 才跑；EVAL_RUNS 每题跑几次（默认 3）；STRONG_MODEL 第四组用的模型；
-// COMPARE_SET=holdout：用留出的 10 道题，只比工作流和上线的混合方案
+// COMPARE_SET=holdout 或 holdout2：用留出题，只比工作流和混合方案。两批用过一次就不再是留出题了
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "ride-dispatch.rate-limit.daily-llm-calls=0")
 @EnabledIfEnvironmentVariable(named = "RUN_COMPARE", matches = "true")
@@ -59,7 +60,8 @@ class CompareEvalTest {
 
     private static final int RUNS = Integer.parseInt(env("EVAL_RUNS", "3"));
     private static final String STRONG_MODEL = env("STRONG_MODEL", "qwen3.7-plus");
-    private static final boolean HOLDOUT = "holdout".equals(env("COMPARE_SET", ""));
+    private static final String SET = env("COMPARE_SET", "cases");
+    private static final boolean HOLDOUT = !"cases".equals(SET);
 
     // 单价：元 / 百万 token，百炼原价
     private enum Arm {
@@ -95,7 +97,7 @@ class CompareEvalTest {
 
     @Test
     void compare() throws IOException {
-        List<CompareCase> cases = CompareCaseTest.load(HOLDOUT ? "compare-holdout" : "compare-cases");
+        List<CompareCase> cases = CompareCaseTest.load("compare-" + SET);
         List<Run> runs = new ArrayList<>();
         llmCircuitBreaker.transitionToDisabledState();   // 偶发超时不能让后面的题全部秒失败
         try {
@@ -234,13 +236,14 @@ class CompareEvalTest {
                 .append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")))
                 .append("\n\n").append(cases.size()).append(" 题 × 每题 ").append(RUNS).append(" 次。提示词 ")
                 .append(IntentExtractor.PROMPT_VERSION).append(" / ").append(ReActAgent.PROMPT_VERSION).append("\n\n");
-        sb.append("| 组 | 答全率 | 并列题 | 绕弯题 | 有数字查不到出处 | 打回 | 降级 | 出错 | 平均调模型 | P50 / P95 | 平均 token 入 / 出 | 每题约（元） |\n");
-        sb.append("|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        List<String> groups = cases.stream().map(CompareCase::group).distinct().toList();
+        sb.append("| 组 | 答全率 | ").append(String.join(" | ", groups)).append(" | 有数字查不到出处 | 打回 | 降级 | 出错 | 平均调模型 | P50 / P95 | 平均 token 入 / 出 | 每题约（元） |\n");
+        sb.append("|---|---|").append("---|".repeat(groups.size() + 8)).append('\n');
         for (Arm arm : arms()) {
             List<Run> rs = runs.stream().filter(r -> r.arm() == arm).toList();
             long[] ms = rs.stream().mapToLong(Run::ms).sorted().toArray();
-            sb.append(String.format("| %s | **%s** | %s | %s | %d | %d | %d | %d | %.1f | %d / %d ms | %.0f / %.0f | %.5f |%n",
-                    arm.label, rate(rs), rate(group(rs, "并列")), rate(group(rs, "绕弯")),
+            sb.append(String.format("| %s | **%s** | %s | %d | %d | %d | %d | %.1f | %d / %d ms | %.0f / %.0f | %.5f |%n",
+                    arm.label, rate(rs), groups.stream().map(g -> rate(group(rs, g))).collect(joining(" | ")),
                     rs.stream().filter(Run::unsourced).count(),
                     rs.stream().mapToInt(Run::rejected).sum(),
                     rs.stream().filter(Run::degraded).count(),

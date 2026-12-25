@@ -205,8 +205,14 @@ public class AssistantService {
         // 先把固定流程的答案备好，只多花几毫秒查库；ReAct 没答出来就用它
         AssistantReply fallback = answers(passengerId, intent, text);
         if (fallback == null) {
-            return Step.reply(s, AssistantReply.text("我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。"),
-                    TraceOutcome.NOT_SUPPORTED);
+            Optional<TripProgress> trip = tripQuery.progress(passengerId);
+            if (trip.isEmpty()) {
+                return Step.reply(s, AssistantReply.text("我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。"),
+                        TraceOutcome.NOT_SUPPORTED);
+            }
+            // 模型说和叫车无关，但乘客手上有单：多半还是在说这一单（"车是什么颜色的，我下楼找找"），
+            // 别一句话打发，继续往下查；查不出来就把这一单的情况告诉他
+            fallback = AssistantReply.progress("我只能帮忙叫车相关的事。你这一单：" + TripReplies.progress(trip.get()), trip.get());
         }
         progress.stage("正在帮你查……");
         AssistantReply reply = askAgent(passengerId, text, trace);
@@ -234,7 +240,7 @@ public class AssistantService {
     // 有订单就报这一单现在的价；没有订单，问的只能是规则
     private String cancelFee(long passengerId) {
         return tripQuery.cancelQuote(passengerId)
-                .map(q -> TripReplies.cancelFee(q, properties.freeCancellationMinutes()))
+                .map(q -> TripReplies.cancelFee(q, properties))
                 .orElseGet(() -> rule("取消订单怎么收费"));
     }
 
@@ -264,7 +270,7 @@ public class AssistantService {
 
     // 只出取消卡，不取消：真正取消要乘客点按钮，走 POST /orders/{id}/cancel
     private Step cancelCard(Session s, CancelQuote q, boolean alsoRide) {
-        String text = TripReplies.cancel(q, properties.freeCancellationMinutes());
+        String text = TripReplies.cancel(q, properties);
         // 不能取消时只回一句话，不给按钮
         if (!q.allowed()) return Step.reply(s, AssistantReply.text(text), TraceOutcome.CANCEL_CARD);
         // "取消吧，重新叫一辆去望京"：一个乘客同时只能有一单，先取消，后半句也要有交代
