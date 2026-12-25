@@ -1,13 +1,16 @@
 package com.caojie.ridedispatch.auth;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.caojie.ridedispatch.entity.Passenger;
 import com.caojie.ridedispatch.entity.RideOrder;
+import com.caojie.ridedispatch.mapper.PassengerMapper;
 import com.caojie.ridedispatch.mapper.RideOrderMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -36,6 +39,7 @@ class AuthFlowTest {
 
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Long> passengers = new ArrayList<>();
+    @Autowired private PassengerMapper passengerMapper;
 
     @Test
     void passengerCannotTouchOthersOrder() throws Exception {
@@ -76,6 +80,20 @@ class AuthFlowTest {
     void cleanUp() {
         if (!passengers.isEmpty()) {
             orderMapper.delete(new LambdaQueryWrapper<RideOrder>().in(RideOrder::getPassengerId, passengers));
+            passengerMapper.delete(new LambdaQueryWrapper<Passenger>().in(Passenger::getId, passengers));
         }
+    }
+
+    @Autowired private StringRedisTemplate redis;
+
+    @Test
+    void guestIdIsNotReusedAfterRedisIsCleared() throws Exception {
+        // 删掉旧的计数器，模拟 Redis 重启后数据清空
+        redis.delete("passenger:id:seq");
+        guest();
+        redis.delete("passenger:id:seq");
+        guest();
+        assertThat(passengers.get(1)).as("Redis 清空后，新游客不能拿到别人用过的 id")
+                .isNotEqualTo(passengers.get(0));
     }
 }

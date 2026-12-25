@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS driver (
   UNIQUE KEY uk_phone (phone)
 ) COMMENT '司机表';
 
+CREATE TABLE IF NOT EXISTS passenger (
+  id         BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '乘客ID',
+  created_at DATETIME NOT NULL
+) COMMENT '乘客表：游客登录时插一行，用自增主键分配唯一 id' AUTO_INCREMENT = 10000000;
+
 CREATE TABLE IF NOT EXISTS ride_order (
   id            BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '订单ID',
   passenger_id  BIGINT        NOT NULL COMMENT '乘客ID',
