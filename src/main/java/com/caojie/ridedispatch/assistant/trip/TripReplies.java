@@ -20,11 +20,17 @@ public final class TripReplies {
     }
 
     public static String cancel(CancelQuote q, long freeMinutes) {
+        String fee = cancelFee(q, freeMinutes);
+        return q.allowed() ? fee + "确定要取消吗？" : fee;
+    }
+
+    // 只报费用，不问要不要取消：乘客可能只是打听一下
+    public static String cancelFee(CancelQuote q, long freeMinutes) {
         if (!q.allowed()) return "行程已经开始，不能取消了。想提前下车的话，请直接和司机说。";
-        if (q.fee().signum() == 0) return "现在取消不收费。确定要取消吗？";
+        if (q.fee().signum() == 0) return "现在取消不收费。";
         String why = q.status() == OrderStatus.ARRIVED
                 ? "司机已经到上车点了" : "司机接单已经超过 " + freeMinutes + " 分钟";
-        return why + "，现在取消要收 " + q.fee().stripTrailingZeros().toPlainString() + " 元。确定要取消吗？";
+        return why + "，现在取消要收 " + q.fee().stripTrailingZeros().toPlainString() + " 元。";
     }
 
     private static String distance(TripProgress p, String prefix) {
