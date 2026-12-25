@@ -26,9 +26,13 @@ public final class IntentContext {
             }
         }
         sb.append("</对话状态>\n");
-        // 原话先去掉尖括号再放进边界标签里，见 neutralize
-        sb.append(OPEN).append('\n').append(neutralize(userText)).append('\n').append(CLOSE);
+        sb.append(quote(userText));
         return sb.toString();
+    }
+
+    // 乘客原话先去掉尖括号，再放进边界标签里（见 neutralize）。凡是把原话发给模型的地方都用它
+    public static String quote(String userText) {
+        return OPEN + "\n" + neutralize(userText) + "\n" + CLOSE;
     }
 
     private static String describe(Place p) {

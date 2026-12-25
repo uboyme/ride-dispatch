@@ -4,6 +4,7 @@ import com.caojie.ridedispatch.assistant.amap.Place;
 import com.caojie.ridedispatch.assistant.intent.IntentContext;
 import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.assistant.intent.RideIntent;
+import com.caojie.ridedispatch.assistant.llm.LlmGate;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.assistant.session.Slot;
 import com.caojie.ridedispatch.assistant.trace.TraceRecorder;
@@ -171,7 +172,7 @@ class IntentEvalTest {
             r = baselineClient.prompt().user(input).call().responseEntity(RideIntent.class);
         } catch (RuntimeException e) {
             // 和线上用同一个判断，两种模式的"被带偏到不按格式输出"才能直接比
-            throw new BizException(IntentExtractor.isBadOutput(e) ? ErrorCode.LLM_BAD_OUTPUT : ErrorCode.LLM_UNAVAILABLE);
+            throw new BizException(LlmGate.isBadOutput(e) ? ErrorCode.LLM_BAD_OUTPUT : ErrorCode.LLM_UNAVAILABLE);
         }
         long ms = (System.nanoTime() - t0) / 1_000_000;
         Usage usage = r.response() == null ? null : r.response().getMetadata().getUsage();
