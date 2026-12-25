@@ -114,5 +114,9 @@
   {"id": "mix-07", "category": "混合", "text": "这会儿不坐了会不会扣费", "expect": {"intent": "ASK_CANCEL_FEE"}, "since": "D8"},
   {"id": "mix-08", "category": "混合", "text": "等太久了，不坐了", "expect": {"intent": "CANCEL"}, "since": "D8"},
   {"id": "mix-09", "category": "混合", "text": "从西单到国贸，快点啊我赶时间", "expect": {"intent": "CALL_RIDE", "from": "西单", "to": "国贸"}, "since": "D8"},
-  {"id": "mix-10", "category": "混合", "text": "要是一直没司机接单会怎么样", "expect": {"intent": "ASK_RULE"}, "since": "D8"}
+  {"id": "mix-10", "category": "混合", "text": "要是一直没司机接单会怎么样", "expect": {"intent": "ASK_RULE"}, "since": "D8"},
+  {"id": "hold-09", "category": "留出", "text": "打车到三里屯大概得花多少", "expect": {"intent": "CALL_RIDE", "from": null, "to": "三里屯"}, "since": "D8"},
+  {"id": "hold-10", "category": "留出", "text": "从西单坐到首都机场贵不贵", "expect": {"intent": "CALL_RIDE", "from": "西单", "to": "首都机场"}, "since": "D8"},
+  {"id": "hold-11", "category": "留出", "state": {"asking": "TO"}, "text": "那别叫了吧，我走过去", "expect": {"intent": "CANCEL"}, "since": "D8"},
+  {"id": "hold-12", "category": "留出", "text": "不用车了，谢谢", "expect": {"intent": "CANCEL"}, "since": "D8"}
 ]
