@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant;
 
+import com.caojie.ridedispatch.assistant.agent.ReActAgent;
 import com.caojie.ridedispatch.assistant.amap.Place;
 import com.caojie.ridedispatch.assistant.fare.FareEstimator;
 import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
@@ -55,6 +56,7 @@ class AssistantServiceNoOrderTest {
     @Mock private TraceRecorder traceRecorder;
     @Mock private TripQuery tripQuery;
     @Mock private RuleBook ruleBook;
+    @Mock private ReActAgent reActAgent;
 
     private AssistantService service;
 
@@ -68,7 +70,7 @@ class AssistantServiceNoOrderTest {
                 .thenReturn(new FareEstimator.Estimate(25.0, new BigDecimal("80.00")));
         when(nearbyDrivers.around(any(), any())).thenReturn(new NearbyDrivers.Supply(3, 500));
         service = new AssistantService(extractor, placeResolver, fareEstimator,
-                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook);
+                nearbyDrivers, store, orderService, properties, traceRecorder, tripQuery, ruleBook, reActAgent);
     }
 
     private void modelReturns(RideIntent intent) {

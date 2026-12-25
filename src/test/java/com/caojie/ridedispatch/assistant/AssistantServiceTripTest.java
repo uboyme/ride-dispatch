@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant;
 
+import com.caojie.ridedispatch.assistant.agent.ReActAgent;
 import com.caojie.ridedispatch.assistant.amap.Place;
 import com.caojie.ridedispatch.assistant.fare.FareEstimator;
 import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
@@ -10,14 +11,20 @@ import com.caojie.ridedispatch.assistant.place.PlaceResolver;
 import com.caojie.ridedispatch.assistant.rule.RuleBook;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.Session;
+import com.caojie.ridedispatch.assistant.trace.TraceOutcome;
 import com.caojie.ridedispatch.assistant.trace.TraceRecorder;
+import com.caojie.ridedispatch.assistant.trace.TurnTrace;
 import com.caojie.ridedispatch.assistant.trip.CancelQuote;
 import com.caojie.ridedispatch.assistant.trip.TripProgress;
 import com.caojie.ridedispatch.assistant.trip.TripQuery;
+import com.caojie.ridedispatch.common.BizException;
+import com.caojie.ridedispatch.common.ErrorCode;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
 import com.caojie.ridedispatch.enums.OrderStatus;
 import com.caojie.ridedispatch.service.OrderService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -25,6 +32,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -42,9 +50,28 @@ class AssistantServiceTripTest {
     private final OrderService orderService = mock(OrderService.class);
     private final TripQuery tripQuery = mock(TripQuery.class);
     private final RuleBook ruleBook = mock(RuleBook.class);
+    // 默认没答出来：这个类里原有的用例测的都是固定流程的答案
+    private final ReActAgent reActAgent = mock(ReActAgent.class);
+    private final TraceRecorder traceRecorder = mock(TraceRecorder.class);
     private final AssistantService service = new AssistantService(extractor, mock(PlaceResolver.class),
             mock(FareEstimator.class), mock(NearbyDrivers.class), store, orderService,
-            mock(RideDispatchProperties.class), mock(TraceRecorder.class), tripQuery, ruleBook);
+            mock(RideDispatchProperties.class), traceRecorder, tripQuery, ruleBook, reActAgent);
+
+    @BeforeEach
+    void agentGivesUpByDefault() {
+        agentAnswers("降级的话", true);
+    }
+
+    private void agentAnswers(String text, boolean degraded, String... steps) {
+        when(reActAgent.answer(anyLong(), anyString(), anyLong()))
+                .thenReturn(new ReActAgent.Answer(text, degraded, 0, List.of(steps), 2, 100, 10, 5));
+    }
+
+    private TraceOutcome outcome() {
+        ArgumentCaptor<TurnTrace> trace = ArgumentCaptor.forClass(TurnTrace.class);
+        verify(traceRecorder).record(trace.capture());
+        return trace.getValue().getOutcome();
+    }
 
     private AssistantReply say(Intent intent, String text, Session session) {
         return say(new RideIntent(List.of(intent), null, null, false, null, null), text, session);
@@ -168,5 +195,61 @@ class AssistantServiceTripTest {
         AssistantReply reply = say(multi(null, null, Intent.CANCEL, Intent.CALL_RIDE), "不去那了，换个地方", s);
 
         assertThat(reply.text()).isEqualTo("要去哪里？");
+    }
+
+    // ---------- 混合方案：提问走 ReAct，办事走固定流程 ----------
+
+    @Test
+    void questionsAreAnsweredByTheAgent() {
+        when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(FREE));
+        agentAnswers("司机到楼下以后取消要收5元。", false, "get_cancel_fee{} → 现在取消不收费。");
+        Session s = Session.empty().withFrom(new Place("国贸", "朝阳区", 116.46, 39.91));
+
+        AssistantReply reply = say(Intent.ASK_CANCEL_FEE, "司机到楼下以后我再取消，要花钱吗", s);
+
+        assertThat(reply.text()).isEqualTo("司机到楼下以后取消要收5元。");   // 固定流程会答成"现在取消不收费"
+        assertThat(outcome()).isEqualTo(TraceOutcome.ANSWERED);
+        verify(store).saveSession(PASSENGER, s);   // 只是问一句，叫车进展不变
+    }
+
+    @Test
+    void agentGivingUpFallsBackToTheFixedAnswer() {
+        when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(FREE));
+
+        assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).isEqualTo("现在取消不收费。");
+        assertThat(outcome()).isEqualTo(TraceOutcome.FALLBACK);
+    }
+
+    @Test
+    void agentErrorNeverReachesThePassenger() {
+        when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(FREE));
+        when(reActAgent.answer(anyLong(), anyString(), anyLong()))
+                .thenThrow(new BizException(ErrorCode.LLM_CIRCUIT_OPEN));
+
+        assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).isEqualTo("现在取消不收费。");
+    }
+
+    @Test
+    void progressDataIsAttachedOnlyWhenTheAgentLookedItUp() {
+        when(tripQuery.progress(PASSENGER)).thenReturn(Optional.of(new TripProgress(
+                100L, OrderStatus.EN_ROUTE_TO_PICKUP, "前往上车点", "张师傅", 800, 2)));
+
+        agentAnswers("还有800米。", false, "get_trip_progress{} → ……");
+        assertThat(say(Intent.ASK_PROGRESS, "司机到哪了", Session.empty()).progress()).isNotNull();
+
+        // 问的是别人的单，它没去查：不能把乘客自己的进度卡贴上去
+        agentAnswers("我只能查你自己的订单。", false);
+        assertThat(say(Intent.ASK_PROGRESS, "我朋友的车到哪了", Session.empty()).progress()).isNull();
+    }
+
+    @Test
+    void actionsNeverGoToTheAgent() {
+        when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(FREE));
+
+        say(multi(null, null, Intent.CANCEL, Intent.ASK_CANCEL_FEE), "帮我取消吧，要扣钱吗", Session.empty());
+        say(multi(null, "起步价多少", Intent.ASK_RULE, Intent.CALL_RIDE), "我要叫车，起步价多少", Session.empty());
+        say(Intent.OTHER, "今天天气怎么样", Session.empty());
+
+        verifyNoInteractions(reActAgent);
     }
 }

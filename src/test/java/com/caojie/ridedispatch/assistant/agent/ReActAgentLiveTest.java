@@ -50,7 +50,7 @@ class ReActAgentLiveTest {
         ReActAgent agent = new ReActAgent(chatModel, llmGate, trip, ruleBook, props);
         StringBuilder sb = new StringBuilder("\n乘客：").append(question).append('\n');
         for (boolean check : new boolean[]{false, true}) {
-            ReActAgent.Answer a = agent.answer(1L, question, check);
+            ReActAgent.Answer a = agent.answer(1L, question, ReActAgent.TIME_BUDGET_MS, check);
             sb.append(check ? "【核对数字】\n" : "【不核对】\n");
             a.steps().forEach(s -> sb.append("  查：").append(s).append('\n'));
             sb.append("  助手：").append(a.text()).append('\n');
