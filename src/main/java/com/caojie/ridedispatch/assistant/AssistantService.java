@@ -13,6 +13,7 @@ import com.caojie.ridedispatch.assistant.place.Resolution.NeedChoice;
 import com.caojie.ridedispatch.assistant.place.Resolution.NotFound;
 import com.caojie.ridedispatch.assistant.place.Resolution.Resolved;
 import com.caojie.ridedispatch.assistant.place.SelfLocation;
+import com.caojie.ridedispatch.assistant.rule.RuleBook;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.ConfirmCard;
 import com.caojie.ridedispatch.assistant.session.Session;
@@ -20,6 +21,8 @@ import com.caojie.ridedispatch.assistant.session.Slot;
 import com.caojie.ridedispatch.assistant.trace.TraceOutcome;
 import com.caojie.ridedispatch.assistant.trace.TraceRecorder;
 import com.caojie.ridedispatch.assistant.trace.TurnTrace;
+import com.caojie.ridedispatch.assistant.trip.CancelQuote;
+import com.caojie.ridedispatch.assistant.trip.TripProgress;
 import com.caojie.ridedispatch.assistant.trip.TripQuery;
 import com.caojie.ridedispatch.assistant.trip.TripReplies;
 import com.caojie.ridedispatch.common.BizException;
@@ -33,6 +36,9 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 // 叫车对话的流程：模型只负责"听懂一句话"，查地点、估价、生成确认卡、下单的顺序全部由这里的代码决定
@@ -48,11 +54,12 @@ public class AssistantService {
     private final RideDispatchProperties properties;
     private final TraceRecorder traceRecorder;
     private final TripQuery tripQuery;
+    private final RuleBook ruleBook;
 
     public AssistantService(IntentExtractor intentExtractor, PlaceResolver placeResolver,
                             FareEstimator fareEstimator, NearbyDrivers nearbyDrivers,
                             AssistantStore store, OrderService orderService, RideDispatchProperties properties,
-                            TraceRecorder traceRecorder, TripQuery tripQuery) {
+                            TraceRecorder traceRecorder, TripQuery tripQuery, RuleBook ruleBook) {
         this.intentExtractor = intentExtractor;
         this.placeResolver = placeResolver;
         this.fareEstimator = fareEstimator;
@@ -62,6 +69,7 @@ public class AssistantService {
         this.properties = properties;
         this.traceRecorder = traceRecorder;
         this.tripQuery = tripQuery;
+        this.ruleBook = ruleBook;
     }
 
     // 一步处理的结果：新的会话状态 + 要回给乘客的话 + 这是哪种结局。
@@ -99,6 +107,7 @@ public class AssistantService {
         trace.session(session.id());
 
         Step step;
+        AssistantReply answer = null;   // 又问又办时，问题的答案先放这里，最后拼到回复前面
         if (choiceIndex != null && session.choosingFor() != null) {
             step = choose(session, choiceIndex);
         } else if (text == null || text.isBlank()) {
@@ -106,7 +115,16 @@ public class AssistantService {
                     ? Step.reply(session, AssistantReply.choices("请从这几个里选一个：", session.choices()), TraceOutcome.REPROMPT)
                     : Step.reply(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"), TraceOutcome.REPROMPT);
         } else {
-            step = understand(passengerId, session, text, progress, trace);
+            RideIntent intent = understand(session, text, progress, trace);
+            if (session.choosingFor() != null && intent.choice() != null) {
+                // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
+                step = choose(session, intent.choice());
+            } else if (intent.has(Intent.CANCEL) || intent.has(Intent.CALL_RIDE)) {
+                answer = answers(passengerId, intent, text);
+                step = act(passengerId, session, intent, progress, trace);
+            } else {
+                step = answerOnly(passengerId, session, intent, text);
+            }
         }
         if (step.reply() == null) {
             step = resumePendingTo(step.session(), progress, trace);
@@ -115,9 +133,10 @@ public class AssistantService {
             step = advance(passengerId, step.session(), progress);
         }
 
+        AssistantReply reply = answer == null ? step.reply() : step.reply().after(answer);
         store.saveSession(passengerId, step.session());
-        trace.finish(step.outcome(), step.reply());
-        return step.reply();
+        trace.finish(step.outcome(), reply);
+        return reply;
     }
 
     // 第一句里提到的终点，起点定了之后接着处理，不再问乘客一遍
@@ -137,36 +156,102 @@ public class AssistantService {
         return Step.next(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked));
     }
 
-    private Step understand(long passengerId, Session s, String text, ChatProgress progress, TurnTrace trace) {
+    // 调一次模型，把这句话变成意图。整轮对话只有这里用到模型
+    private RideIntent understand(Session s, String text, ChatProgress progress, TurnTrace trace) {
         progress.stage("正在理解你的话……");
         IntentExtractor.Extraction extraction = intentExtractor.extract(text, s);
         trace.model(extraction);
-        RideIntent intent = extraction.intent();
-        // 模型返回的 JSON 能解析、但没有意图（比如被带偏后返回了别的字段）：当作和叫车无关。
-        // 不处理的话，下面取字段或 switch 时会空指针，乘客看到"系统繁忙"
-        if (intent == null || intent.intent() == null) {
-            return Step.reply(s, AssistantReply.text(notSupportedYet(Intent.OTHER)), TraceOutcome.NOT_SUPPORTED);
-        }
+        // 模型可能什么都没给（比如被带偏后只回了 null）：当作没有意图，走"和叫车无关"
+        return extraction.intent() != null ? extraction.intent()
+                : new RideIntent(List.of(), null, null, false, null, null);
+    }
 
+    // ---------- 问的：只读，按乘客问的先后逐个回答 ----------
+
+    // 没有要回答的问题时返回 null
+    private AssistantReply answers(long passengerId, RideIntent intent, String text) {
+        List<String> lines = new ArrayList<>();
+        TripProgress trip = null;
+        for (Intent i : intent.intents()) {
+            switch (i) {
+                case ASK_PROGRESS -> {
+                    trip = tripQuery.progress(passengerId).orElse(null);
+                    lines.add(trip != null ? TripReplies.progress(trip) : "你现在没有进行中的订单。");
+                }
+                case ASK_CANCEL_FEE -> {
+                    // 同时要取消的话，取消卡上已经写了费用，不重复说
+                    if (!intent.has(Intent.CANCEL)) lines.add(cancelFee(passengerId));
+                }
+                case ASK_RULE -> lines.add(rule(intent.ruleQuestion() == null ? text : intent.ruleQuestion()));
+                case CALL_RIDE, CANCEL, OTHER -> { }   // 不是问题
+            }
+        }
+        return lines.isEmpty() ? null
+                : new AssistantReply(String.join("\n", lines), List.of(), null, trip, null);
+    }
+
+    // 只问不办：回答完，会话不变（叫车叫到一半问一句，回来接着叫）
+    private Step answerOnly(long passengerId, Session s, RideIntent intent, String text) {
+        AssistantReply answer = answers(passengerId, intent, text);
+        if (answer == null) {
+            return Step.reply(s, AssistantReply.text("我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。"),
+                    TraceOutcome.NOT_SUPPORTED);
+        }
+        if (!intent.intents().equals(List.of(Intent.ASK_PROGRESS))) {
+            return Step.reply(s, answer, TraceOutcome.ANSWERED);
+        }
+        return Step.reply(s, answer, answer.progress() != null ? TraceOutcome.PROGRESS : TraceOutcome.NO_ORDER);
+    }
+
+    // 有订单就报这一单现在的价；没有订单，问的只能是规则
+    private String cancelFee(long passengerId) {
+        return tripQuery.cancelQuote(passengerId)
+                .map(q -> TripReplies.cancelFee(q, properties.freeCancellationMinutes()))
+                .orElseGet(() -> rule("取消订单怎么收费"));
+    }
+
+    // 直接给规则原文，不让模型转述：转述可能把数字说错
+    private String rule(String question) {
+        List<String> found = ruleBook.search(question);
+        return found.isEmpty() ? "这条规则我没有查到，不敢乱说。" : String.join("\n", found);
+    }
+
+    // ---------- 办的：取消、叫车 ----------
+
+    private Step act(long passengerId, Session s, RideIntent intent, ChatProgress progress, TurnTrace trace) {
+        if (intent.has(Intent.CANCEL)) {
+            Optional<CancelQuote> quote = tripQuery.cancelQuote(passengerId);
+            if (quote.isPresent()) {
+                return cancelCard(s, quote.get(), intent.has(Intent.CALL_RIDE));
+            }
+            if (!intent.has(Intent.CALL_RIDE)) {
+                // 没有订单，说的就是"这次不叫了"：清空会话，之前出的确认卡也跟着失效
+                return Step.reply(Session.empty(), AssistantReply.text(
+                        "好的，先不叫了。你现在没有进行中的订单，需要时再叫我。"), TraceOutcome.NO_ORDER);
+            }
+            // 没有订单、又说了要去哪（"不去国贸了，去望京"）：没东西可取消，按叫车处理
+        }
+        return ride(s, intent, progress, trace);
+    }
+
+    // 只出取消卡，不取消：真正取消要乘客点按钮，走 POST /orders/{id}/cancel
+    private Step cancelCard(Session s, CancelQuote q, boolean alsoRide) {
+        String text = TripReplies.cancel(q, properties.freeCancellationMinutes());
+        // 不能取消时只回一句话，不给按钮
+        if (!q.allowed()) return Step.reply(s, AssistantReply.text(text), TraceOutcome.CANCEL_CARD);
+        // "取消吧，重新叫一辆去望京"：一个乘客同时只能有一单，先取消，后半句也要有交代
+        if (alsoRide) text += "取消后再告诉我新的行程。";
+        return Step.reply(s, AssistantReply.cancel(text, q), TraceOutcome.CANCEL_CARD);
+    }
+
+    private Step ride(Session s, RideIntent intent, ChatProgress progress, TurnTrace trace) {
+        if (intent.departLater()) {
+            return Step.reply(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"), TraceOutcome.DEPART_LATER);
+        }
         // 模型偶尔会把"我这里""公司"这类说法当成地名填进来，代码兜底：当作没说。
         // 下面只用 from、to，不再直接用 intent.from()/to()
         String from = searchable(intent.from());
         String to = searchable(intent.to());
-
-        // 打字选候选（"地铁站那个"）：模型给出了序号，和点按钮走同一条路
-        if (s.choosingFor() != null && intent.choice() != null) {
-            return choose(s, intent.choice());
-        }
-        if (intent.intent() == Intent.ASK_PROGRESS) return askProgress(passengerId, s);
-
-        if (intent.intent() == Intent.CANCEL) return askCancel(passengerId, s);
-
-        if (intent.intent() != Intent.CALL_RIDE) {
-            return Step.reply(s, AssistantReply.text(notSupportedYet(intent.intent())), TraceOutcome.NOT_SUPPORTED);
-        }
-        if (intent.departLater()) {
-            return Step.reply(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"), TraceOutcome.DEPART_LATER);
-        }
         if (from != null) {
             Step st = fill(s, Slot.FROM, from, progress, trace);
             if (st.reply() != null) {
@@ -269,34 +354,5 @@ public class AssistantService {
 
         store.clearSession(passengerId);   // 行程开始，下一次对话从头来
         return order;
-    }
-
-    private static String notSupportedYet(Intent intent) {
-        return switch (intent) {
-            case ASK_RULE -> "规则问答还在建设中，很快就能回答你。";
-            case OTHER -> "我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。";
-            case CALL_RIDE, ASK_PROGRESS, CANCEL -> throw new IllegalStateException(intent + " 不该走到这里");
-        };
-    }
-
-    private Step askProgress(long passengerId, Session s) {
-        return tripQuery.progress(passengerId)
-                .map(p -> Step.reply(s, AssistantReply.progress(TripReplies.progress(p), p), TraceOutcome.PROGRESS))
-                .orElseGet(() -> Step.reply(s, AssistantReply.text(
-                        "你现在没有进行中的订单。要叫车的话，告诉我从哪里到哪里。"), TraceOutcome.NO_ORDER));
-    }
-
-    // 只出取消卡，不取消：真正取消要乘客点按钮，走 POST /orders/{id}/cancel
-    private Step askCancel(long passengerId, Session s) {
-        return tripQuery.cancelQuote(passengerId)
-                .map(q -> {
-                    String text = TripReplies.cancel(q, properties.freeCancellationMinutes());
-                    // 不能取消时只回一句话，不给按钮
-                    AssistantReply reply = q.allowed() ? AssistantReply.cancel(text, q) : AssistantReply.text(text);
-                    return Step.reply(s, reply, TraceOutcome.CANCEL_CARD);
-                })
-                // 没有订单，说的就是"这次不叫了"：清空会话，之前出的确认卡也跟着失效
-                .orElseGet(() -> Step.reply(Session.empty(), AssistantReply.text(
-                        "好的，先不叫了。你现在没有进行中的订单，需要时再叫我。"), TraceOutcome.NO_ORDER));
     }
 }

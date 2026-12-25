@@ -27,6 +27,11 @@ public record AssistantReply(String text, List<Place> choices, ConfirmCard card,
         return new AssistantReply(text, List.of(), null, progress, null);
     }
 
+    // 又问又办：把问题的答案放在前面，办事的回复（追问、确认卡、取消卡）放在后面
+    public AssistantReply after(AssistantReply answer) {
+        return new AssistantReply(answer.text() + "\n" + text, choices, card, answer.progress(), cancel);
+    }
+
     public static AssistantReply cancel(String text, CancelQuote quote) {
         return new AssistantReply(text, List.of(), null, null, quote);
     }
