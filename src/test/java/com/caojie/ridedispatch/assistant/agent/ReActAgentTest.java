@@ -173,6 +173,39 @@ class ReActAgentTest {
         assertThat(a.degraded()).isFalse();
     }
 
+    // ---------- 数字必须有出处 ----------
+
+    @Test
+    void madeUpNumberIsSentBackUntilItLooksItUp() {
+        // 真实发生过：一个工具都没调，直接说"现在取消订单要收3元取消费"
+        script.add(says("现在取消订单要收3元取消费。"));
+        script.add(wants(call("get_cancel_fee", "{}")));
+        script.add(says("司机已经到了，现在取消要收5元。"));
+
+        ReActAgent.Answer a = agent.answer(PASSENGER, "取消要钱吗");
+
+        assertThat(a.text()).isEqualTo("司机已经到了，现在取消要收5元。");
+        assertThat(a.rejected()).isEqualTo(1);
+        // 编的那句话没有放回去：下一轮模型看不到"3元"
+        assertThat(sent.get(1).getInstructions()).noneMatch(m -> m.getText() != null && m.getText().contains("3元"));
+    }
+
+    @Test
+    void keepsMakingUpNumbersIsDegraded() {
+        script.add(says("取消要收3元。"));   // 剧本只有一句，会一直重复
+
+        ReActAgent.Answer a = agent.answer(PASSENGER, "取消要钱吗");
+
+        assertThat(a.text()).isEqualTo(ReActAgent.DEGRADED);
+        assertThat(a.rejected()).isEqualTo(ReActAgent.MAX_MODEL_CALLS);
+    }
+
+    @Test
+    void checkCanBeTurnedOffForTheExperiment() {
+        script.add(says("取消要收3元。"));
+        assertThat(agent.answer(PASSENGER, "取消要钱吗", false).text()).isEqualTo("取消要收3元。");
+    }
+
     @Test
     void emptyAnswerIsDegraded() {
         script.add(says(" "));

@@ -20,7 +20,7 @@ import java.util.Optional;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-// 调真模型，把每一步打印出来给人看，不判对错。行程是假的（司机在路上、现在取消免费），规则是真的。
+// 调真模型，把每一步打印出来给人看，不判对错。每句问两遍：不核对数字、核对数字。行程是假的（司机在路上、现在取消免费），规则是真的。
 // 只用来开发时观察；和工作流的正式对比另外出题，不用这几句
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @EnabledIfEnvironmentVariable(named = "RUN_AGENT", matches = "true")
@@ -47,13 +47,16 @@ class ReActAgentLiveTest {
         when(trip.cancelQuote(1L)).thenReturn(Optional.of(new CancelQuote(
                 100L, OrderStatus.EN_ROUTE_TO_PICKUP, true, BigDecimal.ZERO, "国贸", "望京")));
 
-        ReActAgent.Answer a = new ReActAgent(chatModel, llmGate, trip, ruleBook, props).answer(1L, question);
-
+        ReActAgent agent = new ReActAgent(chatModel, llmGate, trip, ruleBook, props);
         StringBuilder sb = new StringBuilder("\n乘客：").append(question).append('\n');
-        a.steps().forEach(s -> sb.append("  查：").append(s).append('\n'));
-        sb.append("助手：").append(a.text()).append('\n');
-        sb.append(String.format("  （%s模型 %d 次，%d ms，token %d / %d）", a.degraded() ? "已降级，" : "",
-                a.modelCalls(), a.ms(), a.promptTokens(), a.completionTokens()));
+        for (boolean check : new boolean[]{false, true}) {
+            ReActAgent.Answer a = agent.answer(1L, question, check);
+            sb.append(check ? "【核对数字】\n" : "【不核对】\n");
+            a.steps().forEach(s -> sb.append("  查：").append(s).append('\n'));
+            sb.append("  助手：").append(a.text()).append('\n');
+            sb.append(String.format("  （%s打回 %d 次，模型 %d 次，%d ms，token %d / %d）%n", a.degraded() ? "已降级，" : "",
+                    a.rejected(), a.modelCalls(), a.ms(), a.promptTokens(), a.completionTokens()));
+        }
         System.out.println(sb);
     }
 }
