@@ -9,8 +9,8 @@ public enum TraceOutcome {
     NOT_SUPPORTED,  // 闲聊、和叫车无关
     DEPART_LATER,   // 要预约，暂不支持
     REPROMPT,       // 空消息或选的序号不对，重新提示
-    PROGRESS,       // 回了行程进度
-    ANSWERED,       // 回答了取消费、规则，或者一次回答了几个问题
+    ANSWERED,       // 提问，ReAct 查到并回答了
+    FALLBACK,       // 提问，ReAct 没答出来，退回工作流的答案
     CANCEL_CARD,    // 出了取消卡，或告知不能取消
     NO_ORDER,       // 问进度或取消，但没有进行中的订单
     ERROR           // 出错

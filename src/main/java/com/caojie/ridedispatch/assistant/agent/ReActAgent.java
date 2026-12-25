@@ -27,7 +27,7 @@ import java.util.Set;
 
 // 受限的 ReAct：模型自己决定查什么，看到结果再决定下一步，直到能回答。
 // 循环自己写，不用框架自带的自动循环：几轮停、重复了怎么办、出错怎么说，都要由代码管。
-// 目前只用在和工作流的对比实验里，还没接到线上对话
+// 只回答问题。叫车、取消这类有后果的事由 AssistantService 的固定流程办
 @Slf4j
 @Component
 public class ReActAgent {
@@ -39,8 +39,8 @@ public class ReActAgent {
     static final int MAX_MODEL_CALLS = 4;
     // 模型一轮可以同时要好几个工具，光限轮数不够，总次数也要限
     static final int MAX_TOOL_CALLS = 6;
-    // 超过 10 秒就不再开始新的一轮：10 + 等名额 2 + 模型最坏 17 = 29 秒，在流式对话的 30 秒以内
-    private static final long TIME_BUDGET_MS = 10_000;
+    // 从乘客发话算起，超过 10 秒就不再开始新的一轮：10 + 等名额 2 + 模型最坏 17 = 29 秒，在流式对话的 30 秒以内
+    public static final long TIME_BUDGET_MS = 10_000;
 
     // 降级回复写死：这时模型已经靠不住了，不再让它说话
     static final String DEGRADED = "这个问题我一下子答不全，你可以分开问我，比如\"司机到哪了\"\"取消要钱吗\"。";
@@ -73,7 +73,11 @@ public class ReActAgent {
     // steps：每次查询的工具、参数和结果，按顺序记下来，回答错了能看出是哪一步的问题。
     // rejected：有几次回答因为数字没有出处被打回。最后答对了也要知道它中间编过
     public record Answer(String text, boolean degraded, int rejected, List<String> steps, int modelCalls, long ms,
-                         int promptTokens, int completionTokens) {}
+                         int promptTokens, int completionTokens) {
+        public boolean used(String tool) {
+            return steps.stream().anyMatch(s -> s.startsWith(tool));
+        }
+    }
 
     public ReActAgent(ChatModel chatModel, LlmGate llmGate, TripQuery tripQuery, RuleBook ruleBook,
                       RideDispatchProperties props) {
@@ -84,12 +88,13 @@ public class ReActAgent {
         this.props = props;
     }
 
-    public Answer answer(long passengerId, String question) {
-        return answer(passengerId, question, true);
+    // budgetMs：还剩多少时间。前面听懂那句话已经用掉一部分，要扣掉；扣完就一次都不调，直接降级
+    public Answer answer(long passengerId, String question, long budgetMs) {
+        return answer(passengerId, question, budgetMs, true);
     }
 
     // checkNumbers 只有对比实验才会关掉，用来测出不核对时模型会编多少
-    Answer answer(long passengerId, String question, boolean checkNumbers) {
+    Answer answer(long passengerId, String question, long budgetMs, boolean checkNumbers) {
         long t0 = System.nanoTime();
         // 工具每次请求新建一份，乘客 id 来自 token，在这里就定死
         List<ToolCallback> tools = List.of(ToolCallbacks.from(
@@ -109,7 +114,7 @@ public class ReActAgent {
         int modelCalls = 0, rejected = 0, in = 0, out = 0;
         String text = null;                    // 一直为空就是没答出来，最后降级
 
-        while (modelCalls < MAX_MODEL_CALLS && msSince(t0) < TIME_BUDGET_MS) {
+        while (modelCalls < MAX_MODEL_CALLS && msSince(t0) < budgetMs) {
             // 每一轮都过闸门：查 3 轮就占 4 次每日名额，成本如实计算
             ChatResponse response = llmGate.call(() -> chatModel.call(new Prompt(List.copyOf(messages), options))).value();
             modelCalls++;

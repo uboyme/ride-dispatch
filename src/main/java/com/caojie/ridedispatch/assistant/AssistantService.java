@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant;
 
+import com.caojie.ridedispatch.assistant.agent.ReActAgent;
 import com.caojie.ridedispatch.assistant.amap.Place;
 import com.caojie.ridedispatch.assistant.fare.FareEstimator;
 import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
@@ -32,6 +33,7 @@ import com.caojie.ridedispatch.dto.CreateOrderRequest;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.ServiceType;
 import com.caojie.ridedispatch.service.OrderService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -41,7 +43,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-// 叫车对话的流程：模型只负责"听懂一句话"，查地点、估价、生成确认卡、下单的顺序全部由这里的代码决定
+// 对话的总流程，按后果分两条路：
+// 叫车、取消有后果，走固定流程：模型只负责"听懂一句话"，查地点、估价、出卡的顺序全部由这里的代码决定。
+// 只问不办的，交给受限的 ReAct 去查、去答；它没答出来，退回固定流程的答案。
+// 这样分的依据是对比实验（BENCHMARK 第十四节）：提问类问题答全率 78% 对 53%
+@Slf4j
 @Service
 public class AssistantService {
 
@@ -55,11 +61,13 @@ public class AssistantService {
     private final TraceRecorder traceRecorder;
     private final TripQuery tripQuery;
     private final RuleBook ruleBook;
+    private final ReActAgent reActAgent;
 
     public AssistantService(IntentExtractor intentExtractor, PlaceResolver placeResolver,
                             FareEstimator fareEstimator, NearbyDrivers nearbyDrivers,
                             AssistantStore store, OrderService orderService, RideDispatchProperties properties,
-                            TraceRecorder traceRecorder, TripQuery tripQuery, RuleBook ruleBook) {
+                            TraceRecorder traceRecorder, TripQuery tripQuery, RuleBook ruleBook,
+                            ReActAgent reActAgent) {
         this.intentExtractor = intentExtractor;
         this.placeResolver = placeResolver;
         this.fareEstimator = fareEstimator;
@@ -70,6 +78,7 @@ public class AssistantService {
         this.traceRecorder = traceRecorder;
         this.tripQuery = tripQuery;
         this.ruleBook = ruleBook;
+        this.reActAgent = reActAgent;
     }
 
     // 一步处理的结果：新的会话状态 + 要回给乘客的话 + 这是哪种结局。
@@ -123,7 +132,7 @@ public class AssistantService {
                 answer = answers(passengerId, intent, text);
                 step = act(passengerId, session, intent, progress, trace);
             } else {
-                step = answerOnly(passengerId, session, intent, text);
+                step = answerOnly(passengerId, session, intent, text, progress, trace);
             }
         }
         if (step.reply() == null) {
@@ -190,17 +199,36 @@ public class AssistantService {
                 : new AssistantReply(String.join("\n", lines), List.of(), null, trip, null);
     }
 
-    // 只问不办：回答完，会话不变（叫车叫到一半问一句，回来接着叫）
-    private Step answerOnly(long passengerId, Session s, RideIntent intent, String text) {
-        AssistantReply answer = answers(passengerId, intent, text);
-        if (answer == null) {
+    // 只问不办：交给 ReAct。会话不变（叫车叫到一半问一句，回来接着叫）
+    private Step answerOnly(long passengerId, Session s, RideIntent intent, String text,
+                            ChatProgress progress, TurnTrace trace) {
+        // 先把固定流程的答案备好，只多花几毫秒查库；ReAct 没答出来就用它
+        AssistantReply fallback = answers(passengerId, intent, text);
+        if (fallback == null) {
             return Step.reply(s, AssistantReply.text("我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。"),
                     TraceOutcome.NOT_SUPPORTED);
         }
-        if (!intent.intents().equals(List.of(Intent.ASK_PROGRESS))) {
-            return Step.reply(s, answer, TraceOutcome.ANSWERED);
+        progress.stage("正在帮你查……");
+        AssistantReply reply = askAgent(passengerId, text, trace);
+        return reply != null ? Step.reply(s, reply, TraceOutcome.ANSWERED)
+                : Step.reply(s, fallback, TraceOutcome.FALLBACK);
+    }
+
+    // 没答出来就返回 null，不抛异常：话已经听懂了，答案也备好了，不该让乘客看到"助手有点忙"
+    private AssistantReply askAgent(long passengerId, String text, TurnTrace trace) {
+        try {
+            long left = ReActAgent.TIME_BUDGET_MS - TurnTrace.msSince(trace.getStartNanos());
+            ReActAgent.Answer a = reActAgent.answer(passengerId, text, left);
+            trace.agent(a);
+            if (a.degraded()) return null;
+            // 它查过进度，就把进度数据也带上，前端能画进度卡
+            TripProgress trip = a.used("get_trip_progress") ? tripQuery.progress(passengerId).orElse(null) : null;
+            return new AssistantReply(a.text(), List.of(), null, trip, null);
+        } catch (RuntimeException e) {
+            // 繁忙、熔断、名额用完，或者代码有 bug：都退回备好的答案，原因留在日志里
+            log.warn("ReAct 出错，退回固定流程的答案 passengerId={}", passengerId, e);
+            return null;
         }
-        return Step.reply(s, answer, answer.progress() != null ? TraceOutcome.PROGRESS : TraceOutcome.NO_ORDER);
     }
 
     // 有订单就报这一单现在的价；没有订单，问的只能是规则

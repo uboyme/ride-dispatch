@@ -2,6 +2,7 @@ package com.caojie.ridedispatch.assistant.trace;
 
 import com.caojie.ridedispatch.assistant.AssistantReply;
 import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
+import com.caojie.ridedispatch.assistant.agent.ReActAgent;
 import lombok.Getter;
 
 // 一轮对话的记录：处理过程中各步往里填，结束后交给 TraceRecorder 写库。
@@ -20,6 +21,7 @@ public class TurnTrace {
     private AssistantReply reply;
     private Integer errorCode;
     private long totalMs;
+    private ReActAgent.Answer agent;                 // 这一轮走了 ReAct 才有
 
     public TurnTrace(long passengerId, String userText, Integer choiceIndex) {
         this.passengerId = passengerId;
@@ -45,6 +47,8 @@ public class TurnTrace {
         this.errorCode = errorCode;
         this.totalMs = msSince(startNanos);
     }
+
+    public void agent(ReActAgent.Answer a) { this.agent = a; }
 
     public static long msSince(long startNanos) {
         return (System.nanoTime() - startNanos) / 1_000_000;
