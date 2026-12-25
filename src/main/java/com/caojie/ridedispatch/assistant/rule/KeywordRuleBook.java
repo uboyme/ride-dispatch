@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 
-// 最简单的规则检索：命中的关键词越多越靠前，最多返回两条。
+// 临时实现，D10 换成向量检索后删掉。命中的关键词越多越靠前，最多返回两条。
 // 数字都从配置里读，和真正收费、派单用的是同一份，规则不会和代码对不上
 @Component
 public class KeywordRuleBook implements RuleBook {
