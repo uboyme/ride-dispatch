@@ -15,7 +15,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.nio.charset.StandardCharsets;
@@ -27,7 +26,6 @@ import java.time.LocalDateTime;
 @RequestMapping("/auth")
 @RequiredArgsConstructor
 public class AuthController {
-
 
     private final TokenStore tokenStore;
     private final PassengerMapper passengerMapper;
