@@ -37,14 +37,31 @@ public class TripQuery {
 
         OrderStatus status = order.getStatus();
         // 已派单但还没接单：和推送的规则一致，不告诉乘客派给了谁
-        if (status == OrderStatus.PENDING_DISPATCH || status == OrderStatus.DISPATCHED) {
+        if (!accepted(status)) {
             return Optional.of(new TripProgress(order.getId(), status, "正在找司机", null, null, null));
         }
         String driver = TripMessages.driverDesc(driverMapper.selectById(order.getDriverId()));
-        Integer meters = remainingMeters(order);
-        Integer eta = meters == null ? null
-                : Math.max(1, (int) Math.ceil(meters / 1000.0 / AVG_SPEED_KMH * 60));
-        return Optional.of(new TripProgress(order.getId(), status, status.getDesc(), driver, meters, eta));
+        Integer meters = freshPosition(order.getDriverId()).map(p -> remainingMeters(order, p)).orElse(null);
+        return Optional.of(new TripProgress(order.getId(), status, status.getDesc(), driver, meters, eta(meters)));
+    }
+
+    // 司机现在在哪，给地图用。没有进行中的订单就是空：行程一结束，乘客就看不到司机的位置了
+    public Optional<TripTrack> track(long passengerId) {
+        RideOrder order = orderService.currentOrderOfPassenger(passengerId);
+        if (order == null) return Optional.empty();
+
+        // 接单之前不给位置：派给了谁还没定，那位司机也还没答应
+        Position p = accepted(order.getStatus()) ? freshPosition(order.getDriverId()).orElse(null) : null;
+        if (p == null) {
+            return Optional.of(new TripTrack(order.getId(), order.getStatus(), null, null, null, null));
+        }
+        Integer meters = remainingMeters(order, p);
+        return Optional.of(new TripTrack(order.getId(), order.getStatus(), p.lng(), p.lat(), meters, eta(meters)));
+    }
+
+    // 司机已经答应接这一单了
+    private static boolean accepted(OrderStatus status) {
+        return status != OrderStatus.PENDING_DISPATCH && status != OrderStatus.DISPATCHED;
     }
 
     public Optional<CancelQuote> cancelQuote(long passengerId) {
@@ -56,20 +73,29 @@ public class TripQuery {
                 o.getStartAddress(), o.getEndAddress()));
     }
 
-    // 接驾时算到上车点，行程中算到目的地。直线距离 × 绕路系数，和估价用同一个系数
-    private Integer remainingMeters(RideOrder o) {
-        if (o.getStatus() == OrderStatus.ARRIVED) return null;
-        String driverId = o.getDriverId().toString();
-        Double last = redis.opsForZSet().score(DriverService.HEARTBEAT_KEY, driverId);
-        if (last == null || System.currentTimeMillis() - last > STALE_MS) return null;
-        Object pos = redis.opsForHash().get(DriverService.POSITION_KEY, driverId);
-        if (pos == null) return null;
+    private record Position(double lng, double lat) {}
 
+    // 司机最近一次上报的位置；太久没更新就当作没有，宁可不显示，也不显示一个错的
+    private Optional<Position> freshPosition(Long driverId) {
+        String id = driverId.toString();
+        Double last = redis.opsForZSet().score(DriverService.HEARTBEAT_KEY, id);
+        if (last == null || System.currentTimeMillis() - last > STALE_MS) return Optional.empty();
+        Object pos = redis.opsForHash().get(DriverService.POSITION_KEY, id);
+        if (pos == null) return Optional.empty();
         String[] p = pos.toString().split(",");
+        return Optional.of(new Position(Double.parseDouble(p[0]), Double.parseDouble(p[1])));
+    }
+
+    // 接驾时算到上车点，行程中算到目的地；已经到了就不用算。直线距离 × 绕路系数，和估价用同一个系数
+    private Integer remainingMeters(RideOrder o, Position p) {
+        if (o.getStatus() == OrderStatus.ARRIVED) return null;
         boolean onTrip = o.getStatus() == OrderStatus.IN_PROGRESS;
         double lng = (onTrip ? o.getEndLng() : o.getStartLng()).doubleValue();
         double lat = (onTrip ? o.getEndLat() : o.getStartLat()).doubleValue();
-        double straight = GeoUtils.distanceMeters(Double.parseDouble(p[0]), Double.parseDouble(p[1]), lng, lat);
-        return (int) Math.round(straight * fare.detourFactor());
+        return (int) Math.round(GeoUtils.distanceMeters(p.lng(), p.lat(), lng, lat) * fare.detourFactor());
+    }
+
+    private static Integer eta(Integer meters) {
+        return meters == null ? null : Math.max(1, (int) Math.ceil(meters / 1000.0 / AVG_SPEED_KMH * 60));
     }
 }
