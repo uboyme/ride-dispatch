@@ -4,7 +4,7 @@ import { ApiError, assistantStatus, confirmCard, createOrder, nearbyCars } from 
 import { useChat } from './useChat.js'
 import { useTrip } from './useTrip.js'
 import { useTheme } from '../shared/useTheme.js'
-import { askCancel, HELLO, narrate, ONE_AT_A_TIME, resting, spoken, thinking } from './voice.js'
+import { announce, askCancel, HELLO, narrate, ONE_AT_A_TIME, resting, spoken, thinking } from './voice.js'
 import TripMap from './TripMap.vue'
 import Xiaopai from '../shared/Xiaopai.vue'
 import ConfirmCard from './ConfirmCard.vue'
@@ -16,7 +16,9 @@ document.title = '小派叫车'
 const ANSWER_MS = 20_000            // 回答完一个问题，停这么久再接着报行程
 
 const { messages, pending, add, say, reset } = useChat()
-const { trip, track, route, stage, since, load, cancel, clear } = useTrip({ say: (text) => add({ who: 'trip', text }) })
+const { trip, track, route, stage, since, load, cancel, clear } = useTrip({
+  say: (status, text) => { const words = announce(status, text); if (words) add({ who: 'trip', text: words }) },
+})
 
 const draft = ref('')
 const busy = ref(false)
@@ -57,7 +59,7 @@ const line = computed(() => {
   if (trip.value && stage.value) return narrate({ stage: stage.value, trip: trip.value, track: track.value, sinceMs: now.value - since.value })
   if (reason.value) return resting(reason.value)
   if (mode.value === 'form') return { mood: 'smile', text: '行，直接选地点也可以。' }
-  if (last.value) return { mood: 'smile', text: `${last.value.text}` }      // 比如"订单已取消"
+  if (last.value?.who === 'trip') return { mood: 'smile', text: last.value.text }      // 比如"帮你取消了"
   return HELLO
 })
 // 小派在回答乘客刚才的问题时，把问题也写上
@@ -75,6 +77,12 @@ const chips = computed(() => {
     default: return activeCard.value ? [] : ['从国贸去望京SOHO', '我在三里屯，去北京站', '取消订单要钱吗']
   }
 })
+// 展开后，前面聊过的。正在说的那句已经在下面大字显示了，不重复
+const earlier = computed(() => {
+  const list = messages.value.filter((m, i, all) => i < all.length - 1 || (!answering.value && m.text !== line.value.text))
+  return list.map((m, i) => ({ ...m, gap: !i || m.at - list[i - 1].at > 5 * 60_000 }))      // 隔了 5 分钟以上才标时间
+})
+const clockText = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 const hint = computed(() => (activeCard.value ? '想换地方，直接说“改成去……”' : '和小派说点什么'))
 
 // ---------- 地图 ----------
@@ -133,7 +141,7 @@ function choose(i, c) {
   problem.value = ''
   say({ choiceIndex: i, label: c.name })
 }
-const markUsed = (m) => { messages.value = messages.value.map((x) => (x.id === m.id ? { ...x, used: true } : x)) }
+const markUsed = (m, used = true) => { messages.value = messages.value.map((x) => (x.id === m.id ? { ...x, used } : x)) }
 
 // 几个按钮共用：忙的时候不能再点，出错了让小派说出来
 async function run(action) {
@@ -144,9 +152,10 @@ async function run(action) {
 const confirm = (m) => run(async () => {
   try {
     const o = await confirmCard(m.card.id)
-    add({ who: 'trip', text: `${o.startAddress}到${o.endAddress}，${Number(o.estimatedFee)} 元，已下单。` })
+    add({ who: 'me', text: '确认叫车' })
+    add({ who: 'trip', text: `好嘞，${o.startAddress}到${o.endAddress}，${Number(o.estimatedFee)} 块，我去找车。` })
     await load()
-    markUsed(m)
+    markUsed(m, 'ordered')
   } catch (e) {
     if (e.code === 40403) markUsed(m)
     throw e
@@ -156,7 +165,8 @@ const orderDirectly = ({ from, to }) => run(async () => {
   try {
     await createOrder({ serviceType: 1, startLng: from.lng, startLat: from.lat, startAddress: from.name,
       endLng: to.lng, endLat: to.lat, endAddress: to.name })
-    add({ who: 'trip', text: `${from.name}到${to.name}，已下单。` })
+    add({ who: 'me', text: `从${from.name}去${to.name}` })
+    add({ who: 'trip', text: '好嘞，我去找车。' })
     await load()
   } catch (e) {
     if (e.code === 40905) load().catch(() => {})
@@ -168,7 +178,12 @@ function askToCancel() {
   asking.value = true
   load().catch(() => {})           // 查一次最新的取消费
 }
-const doCancel = (fee) => run(async () => { await cancel(fee); asking.value = false; if (cancelOffer.value) markUsed(cancelOffer.value) })
+const doCancel = (fee) => run(async () => {
+  if (cancelOffer.value) markUsed(cancelOffer.value)
+  else add({ who: 'me', text: '帮我取消' })
+  await cancel(fee)
+  asking.value = false
+})
 function keepOrder() {
   if (cancelOffer.value) markUsed(cancelOffer.value)
   asking.value = false
@@ -189,8 +204,8 @@ watch(trip, (t) => {
   if (t && !reason.value) mode.value = 'chat'
 })
 watch(stage, () => { problem.value = '' })
-watch([history, () => messages.value.length], async () => {
-  if (!history.value) return
+// 打开时、来了新话时，滚到最近的一句
+watch([history, () => earlier.value.length], async () => {
   await nextTick()
   log.value?.scrollTo({ top: log.value.scrollHeight })
 })
@@ -223,14 +238,27 @@ onBeforeUnmount(() => { clearInterval(clock); clearInterval(carTimer); clearTime
     </header>
     <nav>
       <button type="button" @click="toggleTheme">{{ theme === 'night' ? '白天' : '夜景' }}</button>
-      <button v-if="messages.length" type="button" :aria-expanded="history" @click="history = !history">聊天记录</button>
       <a href="/">派单大屏</a>
     </nav>
 
     <Xiaopai class="she" :mood="line.mood" />
 
-    <main ref="bubble" class="bubble">
-      <p v-if="asked" class="asked">你刚才说：{{ asked }}</p>
+    <main ref="bubble" class="bubble" :class="{ open: history && earlier.length }">
+      <div v-if="history && earlier.length" ref="log" class="talk" role="log" aria-label="前面聊的" tabindex="0">
+        <template v-for="m in earlier" :key="m.id">
+          <time v-if="m.gap">{{ clockText(m.at) }}</time>
+          <div class="msg" :class="{ me: m.who === 'me' }">
+            <span v-if="m.who !== 'me'" class="face" aria-hidden="true"><Xiaopai mood="smile" /></span>
+            <div class="said">
+              <p>{{ m.who === 'bot' ? spoken(m).text : m.text }}</p>
+              <p v-if="m.card" class="quote"><b>{{ m.card.from.name }}</b> 到 <b>{{ m.card.to.name }}</b>，{{ Number(m.card.fee) }} 元</p>
+              <HowItWorked v-if="m.steps?.length" :steps="m.steps" :ms="m.ms" />
+            </div>
+          </div>
+        </template>
+      </div>
+      <button v-if="earlier.length" type="button" class="fold" :aria-expanded="history" @click="history = !history">{{ history ? '收起前面聊的' : '看前面聊的' }}</button>
+      <p v-if="asked && !history" class="asked">你刚才说：{{ asked }}</p>
       <p class="words" :class="{ long: line.text.length > 58 }" aria-live="polite">{{ line.text }}</p>
 
       <ConfirmCard v-if="activeCard && !pending" :card="activeCard.card" active :now="now" :busy="busy"
@@ -259,14 +287,6 @@ onBeforeUnmount(() => { clearInterval(clock); clearInterval(carTimer); clearTime
       </div>
     </main>
 
-    <aside v-if="history" ref="log" class="history" aria-label="聊天记录">
-      <button type="button" class="chip" @click="history = false">收起</button>
-      <div v-for="m in messages" :key="m.id" class="msg" :class="m.who">
-        <p>{{ m.who === 'bot' ? spoken(m).text : m.text }}</p>
-        <ConfirmCard v-if="m.card" :card="m.card" :active="false" :now="now" />
-        <HowItWorked v-if="m.steps?.length" :steps="m.steps" :ms="m.ms" />
-      </div>
-    </aside>
   </div>
 </template>
 
@@ -341,14 +361,21 @@ nav :is(button, a) { min-height: 42px; display: flex; align-items: center; paddi
 .choices span { font-size: 13px; color: #51618a; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-.history { position: absolute; z-index: 5; top: 74px; right: 24px; width: min(400px, calc(100vw - 24px)); max-height: calc(100dvh - 110px); overflow-y: auto; padding: 16px; border-radius: 24px; background: #fff; box-shadow: 0 16px 48px #1d2b4f3d; display: flex; flex-direction: column; gap: 12px; overscroll-behavior: contain; font-size: 15px; }
-.history > .chip { align-self: flex-end; position: sticky; top: 0; z-index: 1; min-height: 36px; }
-.msg { display: flex; flex-direction: column; gap: 8px; }
-.msg > p { max-width: 88%; padding: 10px 15px; border-radius: 18px; background: #e8f0fa; white-space: pre-line; overflow-wrap: anywhere; }
-.msg.me > p { align-self: flex-end; background: #ff7a2f; color: #1d1230; font-weight: 500; }
-.msg.trip > p { align-self: center; max-width: 100%; padding: 0; background: none; font-size: 13px; color: #51618a; text-align: center; }
+.fold { align-self: flex-start; margin: -6px 0 -8px; padding: 4px 0; border: 0; background: none; font-size: 14px; color: #51618a; }
+.fold:hover { text-decoration: underline; }
+/* 前面聊的：和现在这句连成一段对话，在同一个框里往上展开 */
+.talk { flex: 0 1 min(33dvh, 380px); min-height: 90px; overflow-y: auto; overscroll-behavior: contain; margin: -4px -10px 0; padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 12px; font-size: 15px; scrollbar-width: thin; scrollbar-color: #c3d2e6 transparent; }
+.talk > :first-child { margin-top: auto; }
+.talk time { align-self: center; font-size: 13px; color: #51618a; }
+.msg { display: flex; align-items: flex-start; gap: 10px; max-width: min(82%, 640px); }
+.msg.me { align-self: flex-end; }
+.face { flex: none; width: 38px; height: 38px; border-radius: 50%; overflow: hidden; background: #ffc89a; }
+.face :deep(svg) { width: 57px; margin: -5px 0 0 -12px; animation: none; }
+.said { min-width: 0; padding: 9px 15px; border-radius: 5px 18px 18px 18px; background: #e8f0fa; white-space: pre-line; overflow-wrap: anywhere; }
+.me .said { border-radius: 18px 5px 18px 18px; background: #ff7a2f; color: #1d1230; font-weight: 500; }
+.quote { margin-top: 6px; padding: 5px 0 5px 11px; border-left: 3px solid #ff7a2f; }
 
-.night .bubble, .night .history { box-shadow: 0 16px 50px #0009; }
+.night .bubble { box-shadow: 0 16px 50px #0009; }
 
 /* 手机：小派变小，站在气泡左上角；气泡贴着底边 */
 @media (max-width: 760px) {
@@ -364,6 +391,8 @@ nav :is(button, a) { min-height: 42px; display: flex; align-items: center; paddi
   nav a { margin-left: auto; }
   .say { flex-wrap: wrap; }
   .say form { flex-basis: 100%; }
-  .history { top: auto; bottom: 0; right: 0; width: 100%; max-height: 70dvh; border-radius: 24px 24px 0 0; }
+  .bubble.open { max-height: 82dvh; }
+  .talk { flex-basis: 30dvh; }
+  .msg { max-width: 92%; }
 }
 </style>

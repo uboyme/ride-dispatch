@@ -45,6 +45,26 @@ export const HELLO = { mood: 'smile', text: '嗨，我是小派。要去哪儿�
 // 行程中又说要去别的地方：同一时间只能有一单，不能给一张点不了的卡
 export const ONE_AT_A_TIME = { mood: 'look', text: '你这趟还没结束呢。等到了，或者先取消这单，我再帮你叫下一辆。' }
 
+// 行程推送换成小派的话，写进对话里。返回 null 表示不用说：接单和出发几乎同时到，说一次就够
+export function announce(status, text) {
+  switch (status) {
+    case 30: {
+      const [, who, car, plate] = text.match(/^司机已接单：(.+?)，(.*)，车牌 (.+)。$/) ?? []
+      return plate ? `叫到啦！${who}来接你，${car || '车'}，车牌${plate}。` : '叫到啦！司机这就来接你。'
+    }
+    case 40: return null
+    case 50: return '师傅到上车点了，快下楼吧。上车前对一下车牌。'
+    case 60: return '坐好啦，出发！'
+    case 70: return '到啦！下次还找我哈。'
+    case 80: {
+      const fee = text.match(/^订单已取消，收取取消费 (.+) 元。$/)?.[1]
+      if (fee) return `好，帮你取消了，收了 ${fee} 块取消费。`
+      return text === '订单已取消，没有收取任何费用。' ? '好，帮你取消了，没有收钱。' : text      // 没人接单、司机失联：后端说明了原因，原样说
+    }
+    default: return text
+  }
+}
+
 // 取消前先把钱说清楚
 export function askCancel(fee) {
   return Number(fee) > 0
