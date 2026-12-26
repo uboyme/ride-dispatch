@@ -171,6 +171,7 @@ class TripQueryTest {
         when(orderService.quoteCancelFee(order)).thenReturn(BigDecimal.ZERO);
         CurrentTrip t = query.current(PASSENGER).orElseThrow();
         assertThat(t.carPlate()).isEqualTo("京A12345");
+        assertThat(t.driverName()).isEqualTo("张师傅");   // 只有姓，不给全名
         assertThat(t.canCancel()).isTrue();
         assertThat(t.cancelFee()).isZero();
     }

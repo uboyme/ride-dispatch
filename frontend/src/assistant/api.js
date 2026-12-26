@@ -67,7 +67,7 @@ export const cancelOrder = (id, maxFee) => post(`/orders/${id}/cancel?maxFee=${m
 
 // 公开的地图快照（和派单大屏同一个接口），用来画附近的空闲车
 export const nearbyCars = () => fetch(`${BASE}/admin/map/snapshot`).then(unwrap)
-  .then((s) => s.drivers.filter((d) => d.status === 1).map((d) => [d.lng, d.lat]))
+  .then((s) => s.drivers.filter((d) => d.status === 1).map((d) => [d.lng, d.lat, d.id]))
 
 // 对话：边处理边收到进展，最后收到回复
 export async function chat(body, onStage) {

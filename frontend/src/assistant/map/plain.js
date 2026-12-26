@@ -5,7 +5,7 @@ import { carEl, pinEl, pulseEl } from './marks.js'
 const NS = 'http://www.w3.org/2000/svg'
 const LNG = 0.77 * 111_000, LAT = 111_000
 
-export function createPlainMap(el, { center }) {
+export function createPlainMap(el, { center, theme }) {
   const root = document.createElement('div')
   root.className = 'tm-plain'
   const svg = document.createElementNS(NS, 'svg')
@@ -28,7 +28,7 @@ export function createPlainMap(el, { center }) {
     root.clientWidth / 2 + (p[0] - view.c[0]) * LNG * view.k + view.x,
     root.clientHeight / 2 - (p[1] - view.c[1]) * LAT * view.k + view.y,
   ]
-  const place = (node, p) => { const [x, y] = px(p); node.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)` }
+  const place = (node, p) => { const [x, y] = px(p); node.style.transform = `translate(${x}px, ${y}px)` }
 
   function drawLine(l) {
     const d = 'M' + l.points.map((p) => px(p).map((v) => v.toFixed(1)).join(' ')).join('L')
@@ -41,7 +41,8 @@ export function createPlainMap(el, { center }) {
     if (carState) place(mark.el, carState)
     if (pulsePos) place(pulse, pulsePos)
     ;[...dotLayer.children].forEach((c, i) => {
-      const [x, y] = px(dotList[i]); c.setAttribute('cx', x); c.setAttribute('cy', y)
+      const [x, y] = px(dotList[i])
+      c.setAttribute('transform', `translate(${x} ${y}) rotate(${(dotList[i][2] % 8) * 45})`)
     })
   }
   function animate() {
@@ -60,7 +61,13 @@ export function createPlainMap(el, { center }) {
   const observer = new ResizeObserver(drawAll)
   observer.observe(root)
 
-  return {
+  const api = {
+    setTheme(next) {
+      theme = next
+      el.dataset.theme = next
+      mark.setTheme(next)
+    },
+    tag: mark.setTag,
     line(id, points, style) {
       let l = lines[id]
       if (!points || points.length < 2) { if (l) { l.points = null; l.g.style.display = 'none' } return }
@@ -73,12 +80,12 @@ export function createPlainMap(el, { center }) {
           return p
         }
         l = lines[id] = { g, casing: make(), body: make() }
-        l.casing.setAttribute('stroke', '#fff')
         id === 'base' ? svg.insertBefore(g, dotLayer) : svg.append(g)
       }
       l.points = points
       l.g.style.display = ''
-      l.casing.setAttribute('stroke-width', style.width + 5)
+      l.casing.setAttribute('stroke', theme === 'day' ? '#fff' : style.glow ? '#ffb03a40' : 'none')
+      l.casing.setAttribute('stroke-width', style.width + (theme === 'night' ? 14 : 5))
       l.body.setAttribute('stroke-width', style.width)
       l.body.setAttribute('stroke', style.color)
       l.body.setAttribute('stroke-dasharray', style.dashed ? '10 9' : 'none')
@@ -108,8 +115,8 @@ export function createPlainMap(el, { center }) {
     dots(list) {
       dotList = list
       dotLayer.replaceChildren(...list.map(() => {
-        const c = document.createElementNS(NS, 'circle')
-        c.setAttribute('r', 6); c.setAttribute('fill', '#1d9e75'); c.setAttribute('stroke', '#fff'); c.setAttribute('stroke-width', 2.5)
+        const c = document.createElementNS(NS, 'g')
+        c.innerHTML = '<rect x="-5" y="-10" width="10" height="20" rx="4" fill="#fff" stroke="#8fa0b8"/><rect x="-3.6" y="-4" width="7.2" height="8" rx="2" fill="#26324a"/>'
         return c
       }))
       drawAll()
@@ -128,4 +135,6 @@ export function createPlainMap(el, { center }) {
     searchPlace: null,
     destroy() { cancelAnimationFrame(raf); observer.disconnect(); root.remove() },
   }
+  api.setTheme(theme)
+  return api
 }

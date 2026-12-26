@@ -9,7 +9,9 @@ const props = defineProps({
   route: Object,      // 后端给的路线
   track: Object,      // 车的最近位置
   dots: Array,        // 附近的空闲车
-  padding: Function,  // 面板挡住了哪些地方
+  tag: Object,        // 车上方的牌子：{ plate, text }
+  theme: String,      // day / night
+  padding: Function,  // 气泡挡住了哪些地方
 })
 const emit = defineEmits(['ready'])
 const CENTER = [116.435, 39.915]
@@ -22,7 +24,7 @@ onMounted(async () => {
   if (key) {
     try {
       const { createAmap } = await import('./map/amap.js')
-      renderer = await createAmap(el.value, { key, securityCode: import.meta.env.VITE_AMAP_SECURITY_CODE, center: CENTER })
+      renderer = await createAmap(el.value, { key, securityCode: import.meta.env.VITE_AMAP_SECURITY_CODE, center: CENTER, theme: props.theme })
     } catch (e) {
       console.warn('高德地图加载失败，改用简易地图', e)
       el.value.replaceChildren()
@@ -30,7 +32,7 @@ onMounted(async () => {
   }
   if (gone) { renderer?.destroy(); return }
   const real = !!renderer
-  renderer ??= createPlainMap(el.value, { center: CENTER })
+  renderer ??= createPlainMap(el.value, { center: CENTER, theme: props.theme })
   scene = createScene(renderer, {
     padding: props.padding,
     home: HOME,
@@ -46,6 +48,8 @@ onBeforeUnmount(() => { gone = true; window.removeEventListener('resize', refit)
 function refit() { scene?.refit() }
 
 function sync() {
+  scene.setTheme(props.theme)
+  scene.setTag(props.tag)
   setPlaces(); setRoute(); scene.setStage(props.stage); setCar(); scene.setDots(props.dots ?? [])
 }
 function setPlaces() {
@@ -73,6 +77,8 @@ watch(() => [props.places, props.route, props.stage, props.track], ([places, rou
   if (stage !== old[2]) scene.setStage(stage)
   if (track !== old[3]) setCar()
 })
+watch(() => props.tag, (t) => scene?.setTag(t))
+watch(() => props.theme, (t) => scene?.setTheme(t))
 watch(() => props.dots, (d) => scene?.setDots(d ?? []))
 defineExpose({ refit })
 </script>
@@ -82,5 +88,6 @@ defineExpose({ refit })
 </template>
 
 <style scoped>
-.trip-map { position: absolute; inset: 0; background: #e9ebe8; }
+.trip-map { position: absolute; inset: 0; background: #dfe6ee; }
+.trip-map[data-theme='night'] { background: #10183a; }
 </style>

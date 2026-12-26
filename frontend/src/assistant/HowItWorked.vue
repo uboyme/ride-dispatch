@@ -13,7 +13,7 @@ const rows = computed(() => props.steps.map((s, i) => {
 
 <template>
   <div class="how">
-    <button type="button" :aria-expanded="open" @click="open = !open">{{ open ? '收起' : `看它怎么办的，用了 ${sec(ms)}` }}</button>
+    <button type="button" :aria-expanded="open" @click="open = !open">{{ open ? '收起' : `看我怎么查的，用了 ${sec(ms)}` }}</button>
     <ol v-if="open">
       <li v-for="(r, i) in rows" :key="i">
         <span>{{ r.text }}</span><span class="t">{{ sec(r.ms) }}</span>
@@ -24,11 +24,11 @@ const rows = computed(() => props.steps.map((s, i) => {
 </template>
 
 <style scoped>
-button { border: 0; background: none; padding: 6px 0; font-size: 13px; color: #1a6b52; }
+button { border: 0; background: none; padding: 4px 0; font-size: 13px; color: #51618a; }
 button:hover { text-decoration: underline; }
-ol { list-style: none; margin: 4px 0 0; padding: 12px 14px; background: #f0f2f0; border-radius: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+ol { list-style: none; margin: 4px 0 0; padding: 12px 14px; background: #fff; border-radius: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
 li { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
-.t { color: #5a6661; font-variant-numeric: tabular-nums; }
-i { grid-column: 1 / -1; position: relative; height: 4px; border-radius: 2px; background: #dfe4e0; }
-b { position: absolute; inset-block: 0; border-radius: 2px; background: #1d7f60; }
+.t { color: #51618a; font-variant-numeric: tabular-nums; }
+i { grid-column: 1 / -1; position: relative; height: 4px; border-radius: 2px; background: #dde6f2; }
+b { position: absolute; inset-block: 0; border-radius: 2px; background: #ff7a2f; }
 </style>

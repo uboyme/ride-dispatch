@@ -16,7 +16,7 @@ export function useChat() {
     try { sessionStorage.setItem(KEY, JSON.stringify(list)) } catch { /* 存不了就算了，只影响刷新后还在不在 */ }
   }, { deep: true })
 
-  const add = (m) => { messages.value = [...messages.value, { id: ++id, ...m }].slice(-KEEP) }
+  const add = (m) => { messages.value = [...messages.value, { id: ++id, at: Date.now(), ...m }].slice(-KEEP) }
 
   // text：说的话；choiceIndex：点了第几个候选（label 是它的名字，显示成乘客说的）
   async function say({ text, choiceIndex, label }) {
@@ -24,7 +24,7 @@ export function useChat() {
     add({ who: 'me', text: label ?? text })
     const t0 = performance.now()
     const steps = []
-    pending.value = { text: '正在理解你的话……' }
+    pending.value = { text: '正在理解你的话……' }      // 后端的第一条进展就是这句，先放上
     try {
       const reply = await chat(choiceIndex != null ? { choiceIndex } : { text }, (stage) => {
         steps.push({ text: stage.replace(/……$/, ''), at: Math.round(performance.now() - t0) })

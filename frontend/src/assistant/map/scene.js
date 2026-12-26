@@ -5,7 +5,11 @@ import { ahead, heading, locate, measure, meters, pointAt, turnTowards } from '.
 //
 // stage：idle 还没定行程｜confirm 等确认｜finding 找司机｜coming 来接你｜arrived 到上车点｜riding 去目的地｜done 到了
 
-const COLOR = { route: '#1d7f60', pale: '#9fcdbb', passed: '#b9c1bc', pickup: '#1f2a26' }
+// route 正在走的路；pale 还没轮到的那段；passed 已经走过的
+const COLORS = {
+  day: { route: '#ff5a36', pale: '#ffb8a6', passed: '#b4becb' },
+  night: { route: '#ffd24a', pale: '#8a7a4d', passed: '#56619a' },
+}
 
 // 司机 3 秒报一次位置。用 4.5 秒走完这一段：某一次晚到了，车还在慢慢往前，不会一顿一顿的
 const GLIDE_MS = 4500
@@ -14,6 +18,7 @@ const OFF_ROAD_M = 80      // 偏离路线超过这么多，就不贴着路走�
 
 // home：没有行程时看的范围，[西南角, 东北角]
 export function createScene(renderer, { padding, home, reducedMotion = false }) {
+  let COLOR = COLORS.day
   let stage = 'idle'
   let trip = null          // { from: {name,pos}, to: {name,pos} }
   let tripLine = null      // 上车点 → 目的地
@@ -37,9 +42,11 @@ export function createScene(renderer, { padding, home, reducedMotion = false }) 
     }
     const base = tripLine
     const baseColor = { coming: COLOR.pale, riding: COLOR.passed, done: COLOR.passed }[stage] ?? COLOR.route
-    renderer.line('base', base?.points ?? null, { color: baseColor, width: 5, dashed: base && !base.planned })
+    renderer.line('base', base?.points ?? null, {
+      color: baseColor, width: 6, dashed: base && !base.planned, glow: baseColor === COLOR.route,
+    })
     renderer.line('ahead', line ? ahead(line, along) : null, {
-      color: stage === 'coming' ? COLOR.pickup : COLOR.route, width: 6, dashed: line && !line.planned,
+      color: COLOR.route, width: 7, glow: true, dashed: line && !line.planned,
     })
   }
 
@@ -158,6 +165,13 @@ export function createScene(renderer, { padding, home, reducedMotion = false }) 
     },
     moveCar,
     setDots: (dots) => renderer.dots(dots),
+    setTag: (tag) => renderer.tag(tag),
+    setTheme(theme) {
+      COLOR = COLORS[theme]
+      renderer.setTheme(theme)
+      drawLines()
+      drawCar()
+    },
     refit: () => follow(true),
     destroy() { cancelAnimationFrame(frame); glide = null; renderer.destroy() },
   }

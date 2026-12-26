@@ -56,6 +56,7 @@ public class TripQuery {
         return Optional.of(new CurrentTrip(o.getId(), o.getStatus(),
                 o.getStartAddress(), o.getStartLng(), o.getStartLat(),
                 o.getEndAddress(), o.getEndLng(), o.getEndLat(), o.getEstimatedFee(),
+                d == null ? null : TripMessages.driverName(d),
                 d == null ? null : d.getCarPlate(),
                 d == null ? null : nz(d.getCarColor()) + nz(d.getCarModel()),
                 canCancel, canCancel ? orderService.quoteCancelFee(o) : null));

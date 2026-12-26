@@ -20,7 +20,7 @@ export function useTrip({ say }) {
   const trip = ref(null)            // 当前这一单，行程结束后保留到乘客点"再叫一辆"
   const track = shallowRef(null)    // 最近一次位置
   const route = shallowRef(null)    // { leg, planned, points }
-  const farthest = ref(0)           // 这一段刚开始时有多远，算进度条用
+  const since = ref(0)              // 什么时候进入这个阶段的；刷新后恢复的行程不知道，记 0
   const stage = computed(() => stageOf(trip.value?.status))
   let timer = null, stop = null, loading = null, polling = false
   const ended = new Set()           // 已经收尾的订单，推送和轮询谁先发现都只处理一次
@@ -40,8 +40,11 @@ export function useTrip({ say }) {
     return loading
   }
 
-  // 进入新的一段：进度从头算，路线重新要
-  watch(stage, () => { farthest.value = 0; fetchRoute() })
+  // 进入新的一段：路线重新要
+  watch(stage, (now, before) => {
+    since.value = before || now === 'finding' ? Date.now() : 0
+    fetchRoute()
+  })
 
   // 每段路只要一次；刚接单时可能还不知道车在哪，拿不到就等下一次轮询再试
   async function fetchRoute() {
@@ -63,7 +66,6 @@ export function useTrip({ say }) {
       if (t.status !== trip.value.status) await load()      // 推送漏了，从这里补上
       if (t.status !== trip.value?.status) return
       track.value = t
-      if (t.distanceMeters != null) farthest.value = Math.max(farthest.value, t.distanceMeters)
       if (route.value?.leg !== legOf(stage.value)) fetchRoute()
     } catch { /* 查不到就等下一次，地图先停在原地 */ } finally { polling = false }
   }
@@ -126,5 +128,5 @@ export function useTrip({ say }) {
     document.removeEventListener('visibilitychange', onVisible)
   })
 
-  return { trip, track, route, stage, farthest, load, cancel, clear }
+  return { trip, track, route, stage, since, load, cancel, clear }
 }
