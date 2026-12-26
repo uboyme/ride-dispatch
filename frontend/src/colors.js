@@ -1,56 +1,26 @@
 import { DriverStatus, OrderStatus } from './api.js'
 
-// 和 style.css 里的变量保持一致；地图图层需要具体的色值
-export const COLORS = {
-  available: '#1d9e75',   // 空闲：绿
-  dispatched: '#378add',  // 已派单、等司机接单：蓝
-  inService: '#a3a39b',   // 服务中：灰（数量最多，用最安静的颜色，不抢眼）
-  pending: '#d85a30',     // 等待派单的乘客：珊瑚红（实心 + 水波纹）
-  pickup: '#d85a30',      // 司机正在去接的乘客：同色空心圆环
+// 地图图层要具体的色值，两套主题各一份
+export const PALETTE = {
+  day: { ground: '#dfe6ee', road: '#f4f7fa', car: '#ffffff', carEdge: '#8fa0b8', glass: '#26324a', busyDot: '#a3b0c2', wait: '#ff5a36', ink: '#1d2b4f' },
+  night: { ground: '#10183a', road: '#1b2550', car: '#c9d1f2', carEdge: '#4a5690', glass: '#1a2145', busyDot: '#5d699e', wait: '#ffd24a', ink: '#ffffff' },
 }
 
-export const DRIVER_STATUS_TEXT = { 1: '空闲', 2: '已派单', 3: '服务中' }
-export const ORDER_STATUS_TEXT = { 10: '等待派单', 20: '等司机接单', 30: '司机已接单', 40: '司机在路上', 50: '司机已到达' }
+export const DRIVER_STATUS_TEXT = { 1: '空车', 2: '等司机接单', 3: '忙碌中' }
+export const ORDER_STATUS_TEXT = { 10: '正在找车', 20: '等司机接单', 30: '司机已接单', 40: '司机在路上', 50: '司机已到达' }
 
-export function driverColor(status) {
-  if (status === DriverStatus.AVAILABLE) return COLORS.available
-  if (status === DriverStatus.DISPATCHED) return COLORS.dispatched
-  return COLORS.inService
-}
+export const isPending = (order) => order.status === OrderStatus.PENDING_DISPATCH
+export const isBusy = (status) => status !== DriverStatus.AVAILABLE
 
-export function isPending(order) {
-  return order.status === OrderStatus.PENDING_DISPATCH
-}
+// 图层开关：这个状态的车要不要画
+export const showDriver = (status, layers) => (isBusy(status) ? layers.busy : layers.available)
 
-export function orderColor(order) {
-  return isPending(order) ? COLORS.pending : COLORS.pickup
-}
+const coord = (lng, lat) => `${lng.toFixed(5)}, ${lat.toFixed(5)}`
 
-// 图层开关：这个状态的司机要不要画
-export function showDriver(status, layers) {
-  if (status === DriverStatus.AVAILABLE) return layers.available
-  if (status === DriverStatus.DISPATCHED) return layers.dispatched
-  return layers.inService
-}
-
-const fmt = (n) => n.toFixed(5)
-export const coord = (lng, lat) => `${fmt(lng)}, ${fmt(lat)}`
-
-// 地图弹窗的内容（高德信息窗体用 HTML 字符串）
+// 点车或订单时弹出的内容。都是数字和固定文字，没有乘客写的东西，可以直接拼 HTML
 export function driverInfoHtml(d, order) {
-  return `<div class="info">
-    <div class="info-title"><i class="dot" style="background:${driverColor(d.status)}"></i>司机 #${d.id}</div>
-    <div class="info-row">状态：${DRIVER_STATUS_TEXT[d.status] ?? d.status}</div>
-    <div class="info-row">位置：${coord(d.lng, d.lat)}</div>
-    ${order ? `<div class="info-row">订单：#${order.id}（${ORDER_STATUS_TEXT[order.status] ?? ''}）</div>` : ''}
-  </div>`
+  return `<div class="info"><b>${d.id} 号车</b><span>${DRIVER_STATUS_TEXT[d.status] ?? ''}${order ? `，去接 #${order.id}` : ''}</span><span>${coord(d.lng, d.lat)}</span></div>`
 }
-
 export function orderInfoHtml(o) {
-  return `<div class="info">
-    <div class="info-title"><i class="dot" style="background:${orderColor(o)}"></i>订单 #${o.id}</div>
-    <div class="info-row">状态：${ORDER_STATUS_TEXT[o.status] ?? o.status}</div>
-    <div class="info-row">上车点：${coord(o.lng, o.lat)}</div>
-    ${o.driverId != null ? `<div class="info-row">司机：#${o.driverId}</div>` : ''}
-  </div>`
+  return `<div class="info"><b>#${o.id}</b><span>${ORDER_STATUS_TEXT[o.status] ?? ''}${o.driverId != null ? `，${o.driverId} 号车` : ''}</span><span>${coord(o.lng, o.lat)}</span></div>`
 }

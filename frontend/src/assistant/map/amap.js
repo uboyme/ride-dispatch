@@ -1,42 +1,17 @@
-import AMapLoader from '@amap/amap-jsapi-loader'
+import { loadAmap } from '../../shared/amapBase.js'
 import { carEl, carIcons, pinEl, pulseEl } from './marks.js'
 
 // 高德底图。只负责把东西画上去，什么时候画什么由 scene.js 决定
 
-// 楼的颜色：透明度在前面，ff 是不透明
-const THEME = {
-  day: { style: 'whitesmoke', roof: 'ffffffff', wall: 'ffd3dfee', casing: '#ffffff' },
-  night: { style: 'darkblue', roof: 'ff4a58a8', wall: 'ff2b3674', casing: '#ffb03a' },
-}
+const CASING = { day: '#ffffff', night: '#ffb03a' }      // 路线的描边：白天白边，夜里发光
 
 export async function createAmap(el, { key, securityCode, center, theme }) {
-  window._AMapSecurityConfig = { securityJsCode: securityCode }   // 必须在加载之前设置
-  const AMap = await AMapLoader.load({ key, version: '2.0', plugins: ['AMap.Driving', 'AMap.AutoComplete', 'AMap.Buildings'] })
+  const base = await loadAmap(el, { key, securityCode, center, zoom: 14, theme, plugins: ['AMap.Driving', 'AMap.AutoComplete'] })
+  const { AMap, map } = base
   const icons = await carIcons()
-
-  const map = new AMap.Map(el, {
-    viewMode: '3D', pitch: 0, pitchEnable: false, rotateEnable: false, zoom: 14, center,
-    mapStyle: `amap://styles/${THEME[theme].style}`,
-    features: ['bg', 'road'],                  // 不显示商店、医院这些点；楼用下面自己上色的
-    showBuildingBlock: false,
-  })
 
   const lines = new Map()
   const pins = new Map()
-  let buildings = null
-
-  // 楼立起来、换成我们的颜色。放得够近才看得到，拉远是平的
-  function setBuildings(t) {
-    try {
-      if (buildings) map.remove(buildings)
-      buildings = new AMap.Buildings({ zooms: [14, 20], zIndex: 60, heightFactor: 1.4 })
-      buildings.setStyle({ hideWithoutStyle: false, areas: [{
-        rejectTexture: true, visible: true, color1: t.roof, color2: t.wall,
-        path: [[115.4, 39.4], [117.6, 39.4], [117.6, 41.1], [115.4, 41.1]],      // 整个北京
-      }] })
-      map.add(buildings)
-    } catch (e) { console.warn('楼没有画出来，不影响叫车', e) }
-  }
 
   // 看不见的线，只用来告诉地图"把这些点都放进视野"
   const frame = new AMap.Polyline({ path: [center, center], strokeOpacity: 0, strokeWeight: 1, bubble: true })
@@ -63,9 +38,7 @@ export async function createAmap(el, { key, securityCode, center, theme }) {
   const api = {
     setTheme(next) {
       theme = next
-      el.dataset.theme = next
-      map.setMapStyle(`amap://styles/${THEME[next].style}`)
-      setBuildings(THEME[next])
+      base.setTheme(next)
       mark.setTheme(next)
     },
     line(id, points, style) {
@@ -82,7 +55,7 @@ export async function createAmap(el, { key, securityCode, center, theme }) {
       const sig = `${theme}|${style.color}|${style.width}|${!!style.dashed}|${!!style.glow}`
       if (l.sig !== sig) {
         l.sig = sig
-        const { casing } = THEME[theme], w = style.width, night = theme === 'night'
+        const casing = CASING[theme], w = style.width, night = theme === 'night'
         const dash = { strokeStyle: style.dashed ? 'dashed' : 'solid', strokeDasharray: [12, 9] }
         const halo = night && style.glow
         l.all[0].setOptions({ strokeColor: casing, strokeWeight: w * 4.4, strokeOpacity: halo ? 0.13 : 0 })

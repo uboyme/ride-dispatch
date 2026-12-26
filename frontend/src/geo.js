@@ -3,7 +3,8 @@ import { isPending } from './colors.js'
 
 // 和后端 application.yml 保持一致：派单时在多大半径内找司机、最多取几个候选
 export const DISPATCH_RADIUS_KM = 3
-export const CANDIDATE_LIMIT = 10
+// 后端会取最近 10 辆挨个试。画出来的只取最近几辆，多了线太乱
+const SHOWN = 4
 
 // 两点之间的球面距离（公里），和 Redis GEO 算距离用的是同一个公式（Haversine）
 export function distanceKm(lng1, lat1, lng2, lat2) {
@@ -29,8 +30,9 @@ export function spotlightOrder(snapshot, selected) {
 
 // 聚光标签的文字
 export function spotText(order, top) {
-  if (!top.length) return `订单 #${order.id} 派单中 · ${DISPATCH_RADIUS_KM} 公里内暂无空闲司机`
-  return `订单 #${order.id} 派单中 · 最近 ${top.length} 位候选司机，最近的 ${Math.round(top[0].km * 1000)} 米`
+  if (!top.length) return `#${order.id} 正在找车，${DISPATCH_RADIUS_KM} 公里内暂时没有空车`
+  const m = Math.max(10, Math.round(top[0].km * 100) * 10)
+  return `#${order.id} 正在找车，最近的离他 ${m < 1000 ? `${m} 米` : `${top[0].km.toFixed(1)} 公里`}`
 }
 
 // 模拟派单算法看到的候选：半径内的空闲司机，按距离从近到远取前 N 个
@@ -43,9 +45,8 @@ export function candidatesOf(order, snapshot) {
     if (km <= DISPATCH_RADIUS_KM) inRange.push({ driver: d, km })
   }
   inRange.sort((a, b) => a.km - b.km)
-  const top = inRange.slice(0, CANDIDATE_LIMIT)
-  // 圈画多大：刚好圈住这几位候选（第 N 位的距离再放大一点），最小 400 米。
-  // 不直接画 3 公里：模拟器的司机都在约 4 公里见方的范围里，3 公里的圈会把整座"城市"都罩住，什么也看不出来
+  const top = inRange.slice(0, SHOWN)
+  // 圈画多大：刚好圈住这几辆（最远那辆的距离再放大一点），最小 400 米。不直接画 3 公里，会把整张地图都罩住
   const rangeKm = Math.max(top.length ? top[top.length - 1].km * 1.15 : 0, 0.4)
   return { total: inRange.length, top, rangeKm }
 }

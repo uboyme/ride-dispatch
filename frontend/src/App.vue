@@ -1,15 +1,20 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { Van, Promotion, Location, Flag, RefreshRight, CircleClose, Aim } from '@element-plus/icons-vue'
 import { fetchSnapshot } from './api.js'
 import { diffEvents } from './events.js'
+import { useTheme } from './shared/useTheme.js'
+import { CAR, framePosition } from './shared/carSprite.js'
 import MapView from './components/MapView.vue'
 import TrendChart from './components/TrendChart.vue'
+import XiaopaiBall from './components/XiaopaiBall.vue'
 
 const POLL_MS = 2000            // 每 2 秒拉一次快照（后端每秒最多生成一次）
 const HISTORY = 60              // 趋势图保留最近 60 个点 = 2 分钟
-const MAX_EVENTS = 6            // 实时事件只显示最新的几条
+const MAX_EVENTS = 7            // 实时事件只显示最新的几条
 
+document.title = '派单大屏'
+
+const { theme, toggleTheme } = useTheme()
 const snapshot = ref(null)
 const error = ref('')
 const mode = ref('')
@@ -47,185 +52,163 @@ onMounted(() => {
 })
 onBeforeUnmount(() => { clearInterval(timer); clearInterval(ticker) })
 
-const stats = computed(() => snapshot.value?.stats)
-const busyPct = computed(() => (trend.value.length ? trend.value[trend.value.length - 1].v : 0))
+const busyPct = computed(() => trend.value.at(-1)?.v)
 
-// 四个指标：都来自快照，不需要额外接口
-const tiles = computed(() => {
-  const st = stats.value
-  if (!st) return []
+// 四个数字：都来自快照，不需要额外接口
+const numbers = computed(() => {
+  const st = snapshot.value?.stats
+  const n = (v) => (st ? v.toLocaleString() : '–')
+  const busy = st ? st.dispatched + st.inService : 0      // 每辆忙碌的车对应一单（去接人或者送人）
   return [
-    { label: '在线司机', value: st.online.toLocaleString() },
-    // 进行中订单 = 等待派单 + 已派单（每个已派单的司机对应一单）+ 服务中（每个服务中的司机对应一单，
-    // 包括司机在路上和行程中）。不能再加"司机在路上"的订单数，那些订单的司机已经算在服务中里了
-    { label: '进行中订单', value: (st.pendingOrders + st.dispatched + st.inService).toLocaleString() },
-    { label: '忙碌比例', value: `${busyPct.value}%` },
-    { label: '等待派单', value: st.pendingOrders.toLocaleString() },
+    { label: '在线的车', value: n(st?.online) },
+    { label: '忙碌的车', value: n(busy) },
+    { label: '进行中的订单', value: n(st ? st.pendingOrders + busy : 0) },
+    { label: '等着派车', value: n(st?.pendingOrders), hot: st?.pendingOrders > 0 },
   ]
 })
 
 // 连接状态：数据超过 5 秒没更新就算延迟
 const status = computed(() => {
-  if (error.value) return { cls: 'bad', text: '连接失败，正在重试' }
-  if (!snapshot.value) return { cls: 'idle', text: '连接中' }
+  if (error.value) return { bad: true, text: '连不上服务器，正在重试' }
+  if (!snapshot.value) return { text: '正在连接' }
   const age = (now.value - snapshot.value.generatedAt) / 1000
-  return age > 5 ? { cls: 'warn', text: `数据延迟 ${Math.round(age)} 秒` } : { cls: 'ok', text: '实时数据 · 每 2 秒刷新' }
+  return age > 5 ? { bad: true, text: `数据晚了 ${Math.round(age)} 秒` } : { text: '实时数据，每 2 秒更新' }
 })
 
-const EVENT_ICON = { order: Location, dispatch: Promotion, retry: RefreshRight, arrive: Aim, pickup: Flag, cancel: CircleClose }
 const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
 
-const layers = reactive({ available: true, dispatched: true, inService: true, orders: true, lines: true })
-const legend = [
-  { key: 'available', label: '空闲', color: 'var(--available)' },
-  { key: 'dispatched', label: '已派单', color: 'var(--dispatched)' },
-  { key: 'inService', label: '服务中', color: 'var(--in-service)' },
-  { key: 'orders', label: '乘客', color: 'var(--pending)' },
-]
+const layers = reactive({ available: true, busy: true, orders: true })
+const icon = { backgroundImage: `url(${CAR.day.url})`, backgroundPosition: framePosition(9) }
+const legend = [{ key: 'available', label: '空车' }, { key: 'busy', label: '忙碌中' }, { key: 'orders', label: '等车的人' }]
 </script>
 
 <template>
-  <div class="page">
-    <div class="board">
-      <!-- 标题栏 -->
-      <header class="header">
-        <el-icon :size="26" class="brand-icon"><Van /></el-icon>
-        <span class="title">网约车派单系统</span>
-        <span class="subtitle">实时派单大屏</span>
-        <a class="to-assistant" href="/assistant">去叫车</a>
-        <span class="status" :class="status.cls"><i></i>{{ status.text }}</span>
-      </header>
+  <div class="page" :class="theme">
+    <MapView :snapshot="snapshot" :layers="layers" :theme="theme" @mode="mode = $event" />
 
-      <div class="body">
-        <!-- 地图 -->
-        <section class="map-area">
-          <MapView :snapshot="snapshot" :layers="layers" map-style="amap://styles/whitesmoke" @mode="mode = $event" />
-
-          <!-- 图例：点一下可以隐藏 / 显示这一类 -->
-          <div class="legend">
-            <button v-for="l in legend" :key="l.key" :class="{ off: !layers[l.key] }"
-                    @click="layers[l.key] = !layers[l.key]" :title="layers[l.key] ? '点击隐藏' : '点击显示'">
-              <i :style="{ background: l.color }"></i>{{ l.label }}
-            </button>
-          </div>
-
-          <div v-if="mode && mode !== 'amap'" class="map-note">
-            {{ mode === 'canvas' ? '未配置高德 Key，当前为简易画布' : '高德地图加载失败，当前为简易画布' }}
-          </div>
-        </section>
-
-        <!-- 右侧面板 -->
-        <aside class="panel">
-          <div class="tiles">
-            <template v-if="tiles.length">
-              <div v-for="t in tiles" :key="t.label" class="tile">
-                <div class="tile-label">{{ t.label }}</div>
-                <div class="tile-value">{{ t.value }}</div>
-              </div>
-            </template>
-            <template v-else>
-              <div v-for="i in 4" :key="i" class="tile"><el-skeleton :rows="1" animated /></div>
-            </template>
-          </div>
-
-          <div class="section-title">实时事件</div>
-          <ul class="events">
-            <li v-for="e in events" :key="e.key">
-              <el-icon :size="18" class="event-icon" :class="e.type"><component :is="EVENT_ICON[e.type]" /></el-icon>
-              <span class="event-text">{{ e.text }}</span>
-              <span class="event-time">{{ time(e.t) }}</span>
-            </li>
-            <li v-if="!events.length" class="events-empty">等待订单变化…</li>
-          </ul>
-
-          <div class="card">
-            <div class="card-head">
-              <span>忙碌比例 · 最近 2 分钟</span>
-              <b>{{ busyPct }}%</b>
-            </div>
-            <TrendChart :points="trend" />
-          </div>
-        </aside>
+    <section class="card now">
+      <h1>派单大屏</h1>
+      <p class="live" :class="{ bad: status.bad }">{{ status.text }}</p>
+      <dl>
+        <div v-for="n in numbers" :key="n.label" :class="{ hot: n.hot }"><dd>{{ n.value }}</dd><dt>{{ n.label }}</dt></div>
+      </dl>
+      <div class="trend">
+        <p><span>车有多忙，最近 2 分钟</span><b v-if="busyPct != null">{{ busyPct }}%</b></p>
+        <TrendChart :points="trend" />
       </div>
+    </section>
+
+    <button type="button" class="theme" @click="toggleTheme">{{ theme === 'night' ? '白天' : '夜景' }}</button>
+
+    <section class="card events">
+      <h2>刚刚发生</h2>
+      <TransitionGroup tag="ul" name="in">
+        <li v-for="e in events" :key="e.key" :class="e.type"><i></i><span>{{ e.text }}</span><time>{{ time(e.t) }}</time></li>
+      </TransitionGroup>
+      <p v-if="!events.length" class="empty">还没有新动静，等下一单。</p>
+    </section>
+
+    <div class="card legend">
+      <button v-for="l in legend" :key="l.key" type="button" :aria-pressed="layers[l.key]" :title="layers[l.key] ? '点一下隐藏' : '点一下显示'"
+              @click="layers[l.key] = !layers[l.key]">
+        <i v-if="l.key === 'orders'" class="dot"></i><i v-else class="mini" :class="l.key" :style="icon"></i>{{ l.label }}
+      </button>
     </div>
+    <p v-if="mode && mode !== 'amap'" class="note">{{ mode === 'canvas' ? '没有配置高德 Key，现在是简易地图' : '高德地图没加载出来，现在是简易地图' }}</p>
+
+    <XiaopaiBall />
   </div>
 </template>
 
+<style>
+/* 地图上的标记由脚本创建，不属于任何组件，所以写成全局的，用 bd- 开头避免撞名 */
+/* 车：0×0 的点，图片围着它摆，位置才对得准。--car 是车的大小，随地图远近变；夜里的图带车灯，要按倍数放大 */
+.bd-car { position: relative; width: 0; height: 0; }
+.bd-car i { --size: calc(var(--car) * 1.4 * var(--sheet-zoom)); position: absolute; width: var(--size); height: var(--size); transform: translate(-50%, -50%); background: var(--sheet) 0 0 / 600% 600%; }
+.bd-car.busy i { opacity: 0.45; }
+.bd-wait { position: relative; width: 22px; height: 22px; --wait: #ff5a36; }
+[data-theme='night'] .bd-wait { --wait: #ffd24a; }
+.bd-wait > * { position: absolute; border-radius: 50%; background: var(--wait); }
+.bd-wait i { inset: 1px; border: 3px solid #fff; box-shadow: 0 2px 6px #0004; }
+.bd-wait b { inset: 0; opacity: 0.5; animation: bd-wait 2.2s ease-out infinite; }
+.bd-wait b + b { animation-delay: 1.1s; }
+@keyframes bd-wait { to { transform: scale(3.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .bd-wait b { animation: none; transform: scale(1.8); } .bd-wait b + b { display: none; } }
+.bd-tip { padding: 7px 15px; border-radius: 13px; background: #fff; color: #1d2b4f; font: 600 15px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; white-space: nowrap; box-shadow: 0 6px 20px #1d2b4f38; }
+/* 点车或订单弹出的小窗 */
+.info { display: flex; flex-direction: column; min-width: 150px; padding: 2px 4px; color: #1d2b4f; font-size: 14px; line-height: 1.6; }
+.info b { font-size: 16px; }
+.info span { color: #51618a; font-variant-numeric: tabular-nums; }
+</style>
+
 <style scoped>
-.page { height: 100vh; padding: 16px; background: #f7f7f5; }
-.board { height: 100%; display: flex; flex-direction: column; background: #fff; border: 1px solid #e8e8e4; border-radius: 16px; overflow: hidden; }
+.page { position: relative; height: 100dvh; overflow: hidden; background: #dfe6ee; color: #1d2b4f; font-size: 16px; line-height: 1.55; }
+.page.night { background: #10183a; }
+p, h1, h2, dl, dd, ul { margin: 0; padding: 0; }
+button { font-family: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 3px solid #1450b8; outline-offset: 2px; }
+.card { position: absolute; z-index: 3; border-radius: 24px; background: #fff; box-shadow: 0 14px 40px #1d2b4f33; }
+.night .card { box-shadow: 0 14px 44px #0009; }
 
-/* 标题栏 */
-.header { display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 28px; border-bottom: 1px solid #ededea; flex: none; }
-.brand-icon { color: #1f5fbf; }
-.title { font-size: 20px; font-weight: 500; color: #222; }
-.subtitle { font-size: 15px; color: #8a8a85; }
-.to-assistant { margin-left: auto; padding: 10px 4px; font-size: 15px; color: #1a6b52; text-decoration: none; }
-.to-assistant:hover { text-decoration: underline; }
-.status { margin-left: 16px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
-.status i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
-.status.ok { color: #1f8a4c; }
-.status.ok i { animation: blink 2s ease-in-out infinite; }
-.status.warn { color: #b7791f; }
-.status.bad { color: #c2410c; }
-.status.idle { color: #8a8a85; }
-@keyframes blink { 50% { opacity: 0.35; } }
+.now { left: 24px; top: 24px; width: 344px; padding: 20px 26px 18px; }
+h1 { font-size: 21px; font-weight: 700; }
+.live { font-size: 14px; color: #51618a; }
+.live.bad { color: #b23c17; }
+dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 10px; margin: 14px 0; }
+dl div { display: flex; flex-direction: column; }
+dd { font-size: 38px; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+dt { font-size: 14px; color: #51618a; }
+.hot dd { color: #d13f1c; }
+.trend { margin: 0 -8px; padding: 12px 14px 4px; border-radius: 18px; background: #e8f0fa; }
+.trend p { display: flex; justify-content: space-between; font-size: 14px; }
 
-.body { flex: 1; min-height: 0; display: flex; }
+.theme { position: absolute; z-index: 3; right: 24px; top: 24px; min-height: 42px; padding: 0 17px; border: 0; border-radius: 21px; background: #fff; font-size: 15px; box-shadow: 0 6px 24px #1d2b4f24; }
 
-/* 地图 */
-.map-area { flex: 1; min-width: 0; position: relative; border-right: 1px solid #ededea; }
-.legend { position: absolute; left: 20px; bottom: 20px; z-index: 5; display: flex; gap: 4px; padding: 6px 8px; background: #fff; border: 1px solid #e6e6e2; border-radius: 12px; }
-.legend button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 8px; border-radius: 8px; font-size: 14px; color: #444; cursor: pointer; }
-.legend button:hover { background: #f4f4f1; }
-.legend button.off { color: #b5b5b0; }
-.legend button.off i { opacity: 0.3; }
-.legend i { width: 10px; height: 10px; border-radius: 50%; }
-.map-note { position: absolute; top: 16px; left: 20px; z-index: 5; font-size: 13px; color: #8a8a85; background: rgba(255, 255, 255, 0.9); border-radius: 8px; padding: 4px 10px; }
+.events { right: 24px; top: 80px; width: 330px; padding: 15px 22px 12px; }
+h2 { margin-bottom: 4px; font-size: 16px; font-weight: 650; }
+ul { position: relative; list-style: none; }
+li { display: flex; align-items: center; gap: 11px; height: 36px; font-size: 15px; }
+li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #b4becb; }
+li.order i, li.retry i { background: #ff5a36; }
+li.dispatch i { background: #ff7a2f; box-shadow: 0 0 0 4px #ff7a2f33; }
+time { font-size: 13px; color: #51618a; font-variant-numeric: tabular-nums; }
+.empty { padding: 6px 0 10px; font-size: 14px; color: #51618a; }
+.in-enter-active, .in-move { transition: transform 0.35s, opacity 0.35s; }
+.in-enter-from { opacity: 0; transform: translateY(-10px); }
+.in-leave-active { display: none; }
 
-/* 右侧面板 */
-.panel { width: 520px; flex: none; padding: 24px 24px 20px; display: flex; flex-direction: column; overflow-y: auto; }
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.tile { background: #f3f3f1; border-radius: 14px; padding: 16px 20px; min-height: 96px; }
-.tile-label { font-size: 15px; color: #6b6b66; }
-.tile-value { font-size: 32px; font-weight: 500; color: #1d1d1b; margin-top: 4px; font-variant-numeric: tabular-nums; letter-spacing: -0.5px; }
+.legend { left: 24px; bottom: 28px; display: flex; gap: 2px; padding: 6px; border-radius: 23px; }
+.legend button { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 13px; border: 0; border-radius: 17px; background: none; font-size: 14px; }
+.legend button:hover { background: #e8f0fa; }
+.legend button[aria-pressed='false'] { color: #7c89a8; text-decoration: line-through; }
+.legend button[aria-pressed='false'] i { opacity: 0.25; }
+.mini { width: 32px; height: 32px; margin: -5px -3px; background-size: 600% 600%; }
+.mini.busy { opacity: 0.45; }
+.dot { width: 13px; height: 13px; border-radius: 50%; background: #ff5a36; box-shadow: 0 0 0 4px #ff5a3633; }
+.night .dot { background: #f0b400; box-shadow: 0 0 0 4px #ffd24a66; }
+.note { position: absolute; z-index: 3; left: 24px; bottom: 82px; padding: 4px 13px; border-radius: 12px; background: #fff; font-size: 13px; color: #51618a; }
 
-.section-title { font-size: 16px; color: #6b6b66; margin: 26px 0 8px; }
-.events { list-style: none; margin: 0; padding: 0; min-height: 228px; }
-.events li { display: flex; align-items: center; gap: 12px; height: 38px; font-size: 15px; color: #2b2b28; animation: slide-in 0.35s ease-out; }
-.event-icon { color: #55554f; flex: none; }
-.event-icon.dispatch { color: var(--dispatched); }
-.event-icon.order { color: var(--pending); }
-.event-icon.retry { color: #b7791f; }
-.event-icon.pickup, .event-icon.arrive { color: var(--available); }
-.event-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.event-time { color: #8a8a85; font-size: 14px; font-variant-numeric: tabular-nums; }
-.events-empty { color: #a3a39b !important; }
-@keyframes slide-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .in-enter-active, .in-move { transition: none; } }
 
-.card { margin-top: auto; border: 1px solid #e6e6e2; border-radius: 14px; padding: 14px 16px 6px; }
-.card-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; color: #6b6b66; }
-.card-head b { font-size: 18px; font-weight: 500; color: #1d1d1b; }
+/* 屏幕不够高：先收起曲线，保住数字 */
+@media (max-height: 620px) { .trend { display: none; } }
 
-/* 手机等窄屏：右侧面板固定 520px 宽，屏幕不够时地图会被挤成 0 宽，所以改成上下排列：地图在上、面板在下，整页可以滚动 */
-@media (max-width: 900px) {
-  .page { height: auto; min-height: 100vh; padding: 0; }
-  .board { border-radius: 0; border: 0; }
-  .header { height: 52px; padding: 0 14px; gap: 8px; }
-  .title { font-size: 16px; }
-  .subtitle { display: none; }
-  .to-assistant { font-size: 13px; }
-  .status { margin-left: 0; font-size: 12px; }
-  .body { flex-direction: column; }
-  .map-area { flex: none; height: 62vh; border-right: 0; border-bottom: 1px solid #ededea; }
-  .legend { left: 10px; bottom: 10px; padding: 4px; }
-  .legend button { font-size: 12px; padding: 3px 6px; }
-  .panel { width: auto; padding: 16px 14px; overflow: visible; }
-  .tiles { gap: 10px; }
-  .tile { min-height: 0; padding: 12px 14px; }
-  .tile-value { font-size: 24px; }
-  .events { min-height: 0; }
-  .events li { font-size: 13px; }
-  .card { margin-top: 16px; }
+/* 手机：地图还是铺满，上面留四个数字和最新两条动静 */
+@media (max-width: 760px) {
+  .now { left: 12px; right: 12px; top: 12px; width: auto; padding: 12px 16px; border-radius: 20px; }
+  h1 { font-size: 17px; }
+  .live { font-size: 13px; }
+  dl { grid-template-columns: repeat(4, auto); justify-content: space-between; margin: 8px 0 0; gap: 8px; }
+  dd { font-size: 24px; }
+  dt { font-size: 12px; }
+  .trend, h2 { display: none; }
+  .theme { right: 22px; top: 21px; min-height: 38px; background: #e8f0fa; box-shadow: none; z-index: 4; }
+  .events { left: 12px; right: 12px; top: 140px; width: auto; padding: 5px 16px; border-radius: 18px; }
+  li { height: 32px; font-size: 14px; }
+  li:nth-child(n + 3) { display: none; }
+  .empty { padding: 4px 0; }
+  .legend { left: 12px; bottom: 30px; flex-direction: column; border-radius: 20px; }
+  .note { left: 12px; bottom: 164px; }
 }
 </style>
