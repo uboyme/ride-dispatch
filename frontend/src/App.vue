@@ -92,6 +92,7 @@ const legend = [
         <el-icon :size="26" class="brand-icon"><Van /></el-icon>
         <span class="title">网约车派单系统</span>
         <span class="subtitle">实时派单大屏</span>
+        <a class="to-assistant" href="/assistant">去叫车</a>
         <span class="status" :class="status.cls"><i></i>{{ status.text }}</span>
       </header>
 
@@ -159,7 +160,9 @@ const legend = [
 .brand-icon { color: #1f5fbf; }
 .title { font-size: 20px; font-weight: 500; color: #222; }
 .subtitle { font-size: 15px; color: #8a8a85; }
-.status { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+.to-assistant { margin-left: auto; padding: 10px 4px; font-size: 15px; color: #1a6b52; text-decoration: none; }
+.to-assistant:hover { text-decoration: underline; }
+.status { margin-left: 16px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
 .status i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 .status.ok { color: #1f8a4c; }
 .status.ok i { animation: blink 2s ease-in-out infinite; }
@@ -211,7 +214,8 @@ const legend = [
   .header { height: 52px; padding: 0 14px; gap: 8px; }
   .title { font-size: 16px; }
   .subtitle { display: none; }
-  .status { font-size: 12px; }
+  .to-assistant { font-size: 13px; }
+  .status { margin-left: 0; font-size: 12px; }
   .body { flex-direction: column; }
   .map-area { flex: none; height: 62vh; border-right: 0; border-bottom: 1px solid #ededea; }
   .legend { left: 10px; bottom: 10px; padding: 4px; }
