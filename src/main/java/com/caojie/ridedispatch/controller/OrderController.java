@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.assistant.trip.CurrentTrip;
 import com.caojie.ridedispatch.assistant.trip.TripQuery;
 import com.caojie.ridedispatch.assistant.trip.TripRoute;
 import com.caojie.ridedispatch.assistant.trip.TripRouteService;
@@ -46,6 +47,13 @@ public class OrderController {
     @GetMapping("/{id}")
     public Result<RideOrder> get(CurrentUser user, @PathVariable Long id) {
         return Result.ok(orderService.getForPassenger(id, user.id()));
+    }
+
+    @Operation(summary = "我现在这一单", description = "页面刚打开、刷新或状态变化时查一次。没有进行中的订单时 data 为空")
+    @RequireRole(Role.PASSENGER)
+    @GetMapping("/current")
+    public Result<CurrentTrip> current(CurrentUser user) {
+        return Result.ok(tripQuery.current(user.id()).orElse(null));
     }
 
     // 地址里没有订单号，只看"我现在这一单"：传订单号就得多校验一次是不是本人的，漏了就能看到别人的行踪

@@ -2,6 +2,7 @@ package com.caojie.ridedispatch.assistant.trip;
 
 import com.caojie.ridedispatch.assistant.fare.FareProperties;
 import com.caojie.ridedispatch.common.GeoUtils;
+import com.caojie.ridedispatch.entity.Driver;
 import com.caojie.ridedispatch.entity.RideOrder;
 import com.caojie.ridedispatch.enums.OrderStatus;
 import com.caojie.ridedispatch.mapper.DriverMapper;
@@ -43,6 +44,25 @@ public class TripQuery {
         String driver = TripMessages.driverDesc(driverMapper.selectById(order.getDriverId()));
         Integer meters = freshPosition(order.getDriverId()).map(p -> remainingMeters(order, p)).orElse(null);
         return Optional.of(new TripProgress(order.getId(), status, status.getDesc(), driver, meters, eta(meters)));
+    }
+
+    // 这一单的全貌，给页面用：刷新页面后靠它恢复，不能只靠推送（推送只发一次，刷新就没了）
+    public Optional<CurrentTrip> current(long passengerId) {
+        RideOrder o = orderService.currentOrderOfPassenger(passengerId);
+        if (o == null) return Optional.empty();
+        // 接单前不告诉乘客派给了谁，和推送的规则一致
+        Driver d = accepted(o.getStatus()) ? driverMapper.selectById(o.getDriverId()) : null;
+        boolean canCancel = o.getStatus().canCancel();
+        return Optional.of(new CurrentTrip(o.getId(), o.getStatus(),
+                o.getStartAddress(), o.getStartLng(), o.getStartLat(),
+                o.getEndAddress(), o.getEndLng(), o.getEndLat(), o.getEstimatedFee(),
+                d == null ? null : d.getCarPlate(),
+                d == null ? null : nz(d.getCarColor()) + nz(d.getCarModel()),
+                canCancel, canCancel ? orderService.quoteCancelFee(o) : null));
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
     }
 
     // 司机现在在哪，给地图用。没有进行中的订单就是空：行程一结束，乘客就看不到司机的位置了
