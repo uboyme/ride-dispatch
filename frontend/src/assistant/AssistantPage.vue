@@ -3,9 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError, assistantStatus, confirmCard, createOrder, nearbyCars } from './api.js'
 import { useChat } from './useChat.js'
 import { useTrip } from './useTrip.js'
+import { useTheme } from '../shared/useTheme.js'
 import { askCancel, HELLO, narrate, ONE_AT_A_TIME, resting, spoken, thinking } from './voice.js'
 import TripMap from './TripMap.vue'
-import Xiaopai from './Xiaopai.vue'
+import Xiaopai from '../shared/Xiaopai.vue'
 import ConfirmCard from './ConfirmCard.vue'
 import OrderForm from './OrderForm.vue'
 import HowItWorked from './HowItWorked.vue'
@@ -32,15 +33,7 @@ const log = ref(null)
 const now = ref(Date.now())
 const dots = ref([])
 
-// ---------- 白天和夜景：默认看钟点，自己切过就听自己的 ----------
-const THEME_KEY = 'ride.theme'
-const byClock = () => { const h = new Date().getHours(); return h >= 18 || h < 6 ? 'night' : 'day' }
-const theme = ref(readTheme() ?? byClock())
-function readTheme() { try { return sessionStorage.getItem(THEME_KEY) } catch { return null } }
-function toggleTheme() {
-  theme.value = theme.value === 'night' ? 'day' : 'night'
-  try { sessionStorage.setItem(THEME_KEY, theme.value) } catch { /* 存不了就只在这次有效 */ }
-}
+const { theme, toggleTheme } = useTheme()
 
 // ---------- 小派现在说什么 ----------
 const last = computed(() => messages.value.at(-1))
@@ -309,12 +302,6 @@ onBeforeUnmount(() => { clearInterval(clock); clearInterval(carTimer); clearTime
 @keyframes tm-pulse { to { transform: scale(4.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .tm-pulse b { animation: none; transform: scale(2); } .tm-pulse b + b { display: none; } }
 
-/* 高德要求标志和版权文字必须看得见：小派站在左下角，所以挪到右下角 */
-.assistant .amap-logo { left: auto !important; right: 168px !important; bottom: 6px !important; }
-.assistant .amap-copyright { left: auto !important; right: 12px !important; bottom: 6px !important; }
-/* 高德的夜景底图太暗，路都快看不见了，提亮一点。只动底图，不动标记和界面 */
-.assistant .trip-map[data-theme='night'] canvas { filter: brightness(1.5) saturate(1.1); }
-
 /* 几个组件共用的按钮和输入框 */
 .assistant button { font-family: inherit; font-size: 15px; cursor: pointer; }
 .assistant button:disabled { cursor: default; opacity: 0.55; }
@@ -365,7 +352,7 @@ nav :is(button, a) { min-height: 42px; display: flex; align-items: center; paddi
 
 /* 手机：小派变小，站在气泡左上角；气泡贴着底边 */
 @media (max-width: 760px) {
-  .assistant { --her: 104px; }
+  .assistant { --her: 104px; --logo-bottom: calc(var(--bubble, 0px) + 6px); }
   .she { left: 14px; bottom: calc(var(--bubble, 0px) - 6px); }
   .bubble { left: 0; right: 0; bottom: 0; max-width: none; max-height: 66dvh; overflow-y: auto; padding: 16px 16px calc(14px + env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; gap: 12px; }
   .bubble::before { display: none; }
@@ -378,6 +365,5 @@ nav :is(button, a) { min-height: 42px; display: flex; align-items: center; paddi
   .say { flex-wrap: wrap; }
   .say form { flex-basis: 100%; }
   .history { top: auto; bottom: 0; right: 0; width: 100%; max-height: 70dvh; border-radius: 24px 24px 0 0; }
-  .assistant :deep(.amap-logo), .assistant :deep(.amap-copyright) { bottom: calc(var(--bubble, 0px) + 6px) !important; }
 }
 </style>

@@ -1,59 +1,48 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { createAmapRenderer } from '../renderers/amapRenderer.js'
 import { createCanvasRenderer } from '../renderers/canvasRenderer.js'
 
 const props = defineProps({
   snapshot: Object,
   layers: Object,     // 图层开关
-  mapStyle: String,   // 高德底图风格
+  theme: String,      // day / night
 })
-// mode：用的是高德还是备用画布；select：在地图上点了某个司机 / 乘客
-const emit = defineEmits(['mode', 'select'])
+const emit = defineEmits(['mode'])      // 用的是高德还是备用画布
 
 // 模拟器的司机都在天安门附近（DriverSimulator.CENTER_LNG / CENTER_LAT）
 const CENTER = [116.400, 39.910]
 const el = ref(null)
-let renderer = null
-let pendingFocus = null
+let renderer = null, gone = false
 
-function draw() {
-  if (renderer && props.snapshot) renderer.render(props.snapshot, props.layers)
-}
+const draw = () => { if (renderer && props.snapshot) renderer.render(props.snapshot, props.layers) }
 
 onMounted(async () => {
   const key = import.meta.env.VITE_AMAP_KEY
-  const securityCode = import.meta.env.VITE_AMAP_SECURITY_CODE
-  const onSelect = (sel) => emit('select', sel)
+  let made = null
   if (key) {
     try {
-      renderer = await createAmapRenderer(el.value, { key, securityCode, center: CENTER, mapStyle: props.mapStyle, onSelect })
+      const { createAmapRenderer } = await import('../renderers/amapRenderer.js')
+      made = await createAmapRenderer(el.value, { key, securityCode: import.meta.env.VITE_AMAP_SECURITY_CODE, center: CENTER, theme: props.theme })
       emit('mode', 'amap')
     } catch (e) {
-      console.warn('高德地图加载失败，改用 Canvas 显示', e)
-      el.value.innerHTML = ''
+      console.warn('高德地图加载失败，改用简易画布', e)
+      el.value?.replaceChildren()
     }
   }
-  if (!renderer) {
-    renderer = createCanvasRenderer(el.value, { center: CENTER, onSelect })
+  if (gone) { made?.destroy(); return }
+  if (!made) {
+    made = createCanvasRenderer(el.value, { center: CENTER, theme: props.theme })
     emit('mode', key ? 'canvas-fallback' : 'canvas')
   }
+  renderer = made
+  renderer.setTheme(props.theme)      // 加载期间可能切过主题
   draw()
-  if (pendingFocus) renderer.focus(pendingFocus)
 })
+onBeforeUnmount(() => { gone = true; renderer?.destroy() })
 
 watch(() => props.snapshot, draw)
 watch(() => props.layers, draw, { deep: true })
-watch(() => props.mapStyle, (s) => renderer?.setMapStyle(s))
-
-onBeforeUnmount(() => renderer?.destroy())
-
-// 列表里点了某一项：地图定位过去
-function focus(sel) {
-  if (renderer) renderer.focus(sel)
-  else pendingFocus = sel
-}
-defineExpose({ focus })
+watch(() => props.theme, (t) => renderer?.setTheme(t))
 </script>
 
 <template>

@@ -1,241 +1,194 @@
-import AMapLoader from '@amap/amap-jsapi-loader'
-import { COLORS, driverInfoHtml, isPending, orderInfoHtml, showDriver } from '../colors.js'
-import { DriverStatus } from '../api.js'
+import { driverInfoHtml, isBusy, isPending, orderInfoHtml, PALETTE, showDriver } from '../colors.js'
+import { createFleet } from '../fleet.js'
 import { candidatesOf, spotlightOrder, spotText } from '../geo.js'
+import { loadAmap } from '../shared/amapBase.js'
+import { CAR, frameOf, framePosition } from '../shared/carSprite.js'
 
-// 高德地图渲染：2000 个司机点用"海量点"图层（MassMarks）一次画完，
-// 不能每个司机建一个 Marker，那样会创建 2000 个 DOM 元素，地图会很卡。
+// 大屏的高德渲染。车少时一辆一个标记：有朝向、会平滑地开；
+// 压测时有几千辆，那样会创建几千个 DOM 元素，地图会很卡，改用一次画完的"海量点"
+const FEW = 150
 
-// 海量点的图标用位图（PNG）：一开始用的是 SVG，结果海量点一个都没画出来，底图也空白，
-// 控制台在渲染循环里不停报 Uncaught (in promise) null（高德把图标转成 WebGL 纹理时，SVG 很可能解码失败）。
-// 所以用 Canvas 画一个圆，再导出成 PNG。按 2 倍分辨率画，高分屏上不发虚
+// 海量点只认位图：SVG 会让整层画不出来，控制台不停报错，所以用 Canvas 画好再导出 PNG。按 2 倍画，高分屏上不发虚
 function dotIcon(color, r, ring = false) {
-  const scale = 2
   const s = r * 2 + 4
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = s * scale
+  canvas.width = canvas.height = s * 2
   const ctx = canvas.getContext('2d')
-  ctx.scale(scale, scale)
-  ctx.beginPath()
+  ctx.scale(2, 2)
   ctx.arc(s / 2, s / 2, r, 0, Math.PI * 2)
-  if (ring) {
-    ctx.fillStyle = '#fff'; ctx.fill()
-    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke()
-  } else {
-    ctx.fillStyle = color; ctx.fill()
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke()
-  }
+  ctx.fillStyle = ring ? '#fff' : color
+  ctx.fill()
+  ctx.strokeStyle = ring ? color : '#fff'
+  ctx.lineWidth = ring ? 3 : 1.5
+  ctx.stroke()
   return canvas.toDataURL('image/png')
 }
 
-export async function createAmapRenderer(el, { key, securityCode, center, mapStyle, onSelect }) {
-  // 安全密钥必须在加载 JS API 之前设置
-  window._AMapSecurityConfig = { securityJsCode: securityCode }
-  const AMap = await AMapLoader.load({ key, version: '2.0', plugins: ['AMap.Scale', 'AMap.ToolBar'] })
+export async function createAmapRenderer(el, { key, securityCode, center, theme }) {
+  const { AMap, map, setTheme } = await loadAmap(el, { key, securityCode, center, zoom: 14.5, theme })
+  const fleet = createFleet()
+  let color = PALETTE[theme]
+  let latest = null, layers = null, selected = null      // selected：{ type: 'driver' | 'order', id }
 
-  const map = new AMap.Map(el, {
-    zoom: 14,
-    center,
-    mapStyle: mapStyle || 'amap://styles/normal',
-    viewMode: '2D',
-    // 只显示底色、道路、建筑，不显示医院、商场这些兴趣点，地图更干净，司机的点更突出
-    features: ['bg', 'road', 'building'],
-  })
-  map.addControl(new AMap.Scale({ position: 'LB', offset: new AMap.Pixel(16, 16) }))
-  map.addControl(new AMap.ToolBar({ position: 'RT', offset: new AMap.Pixel(12, 12) }))
+  const style = (c, r, ring) => ({ url: dotIcon(c, r, ring), size: new AMap.Size(r * 2 + 4, r * 2 + 4), anchor: new AMap.Pixel(r + 2, r + 2) })
+  const carStyles = () => [style(color.car, 5), style(color.busyDot, 4.5)]      // 空车、忙碌
+  const ringStyles = () => [style(color.wait, 6, true)]
+  const crowd = new AMap.MassMarks([], { zIndex: 120, cursor: 'pointer', style: carStyles() })
+  const pickups = new AMap.MassMarks([], { zIndex: 110, cursor: 'pointer', style: ringStyles() })      // 车正在去接的乘客
+  crowd.setMap(map)
+  pickups.setMap(map)
+  crowd.on('click', (e) => select({ type: 'driver', id: e.data.id }))
+  pickups.on('click', (e) => select({ type: 'order', id: e.data.id }))
 
-  const style = (color, r, ring) => ({
-    url: dotIcon(color, r, ring),
-    size: new AMap.Size(r * 2 + 4, r * 2 + 4),
-    anchor: new AMap.Pixel(r + 2, r + 2),
-  })
+  // ---------- 一辆一个标记 ----------
+  const cars = new Map()
+  function carMarker(id) {
+    const box = document.createElement('div')
+    box.className = 'bd-car'
+    box.innerHTML = '<i></i>'
+    const marker = new AMap.Marker({ content: box, anchor: 'top-left', zIndex: 120, cursor: 'pointer', position: center })
+    marker.on('click', () => select({ type: 'driver', id }))
+    map.add(marker)
+    const c = { marker, box, img: box.firstElementChild, frame: -1, at: null }
+    cars.set(id, c)
+    return c
+  }
+  // 拉远时车画小一点，不然挤成一团
+  const resize = () => el.style.setProperty('--car', `${Math.min(52, Math.max(16, 20 + (map.getZoom() - 12) * 7.5))}px`)
+  map.on('zoomchange', resize)
+  resize()
 
-  // 司机：样式下标 0 空闲、1 已派单、2 服务中
-  const drivers = new AMap.MassMarks([], {
-    zIndex: 120,
-    cursor: 'pointer',
-    style: [style(COLORS.available, 5), style(COLORS.dispatched, 6), style(COLORS.inService, 4.5)],
-  })
-  drivers.setMap(map)
-
-  // 司机正在去接的乘客：橙色圆环（数量多，用海量点）
-  const passengers = new AMap.MassMarks([], {
-    zIndex: 130,
-    cursor: 'pointer',
-    style: [style(COLORS.pickup, 6, true)],
-  })
-  passengers.setMap(map)
-
-  // 等待派单的乘客：带"水波纹"动画的标记。同一时刻只有几单，用普通 Marker 就行，按订单号复用
-  const pendingMarkers = new Map()
-  function syncPendingMarkers(orders) {
+  function drawCars(now) {
+    const few = latest.drivers.length <= FEW
+    const visible = few ? fleet.at(now).filter((c) => showDriver(c.status, layers)) : []
     const alive = new Set()
-    for (const o of orders) {
+    for (const v of visible) {
+      alive.add(v.id)
+      const c = cars.get(v.id) ?? carMarker(v.id)
+      if (c.at?.[0] !== v.pos[0] || c.at?.[1] !== v.pos[1]) { c.at = v.pos; c.marker.setPosition(v.pos) }
+      const frame = frameOf(v.angle)
+      if (c.frame !== frame) { c.frame = frame; c.img.style.backgroundPosition = framePosition(frame) }
+      c.box.classList.toggle('busy', isBusy(v.status))
+    }
+    for (const [id, c] of cars) if (!alive.has(id)) { map.remove(c.marker); cars.delete(id) }
+    return new Map(visible.map((v) => [v.id, v.pos]))
+  }
+  function drawCrowd() {
+    crowd.setData(latest.drivers.length <= FEW ? [] : latest.drivers.filter((d) => showDriver(d.status, layers))
+      .map((d) => ({ lnglat: [d.lng, d.lat], style: isBusy(d.status) ? 1 : 0, id: d.id })))
+  }
+
+  // ---------- 车 → 要接的乘客 ----------
+  const lines = new Map()
+  function drawLines(posOf) {
+    const alive = new Set()
+    for (const o of layers.orders && layers.busy ? latest.orders : []) {
+      const from = o.driverId != null && posOf.get(o.driverId)
+      if (!from) continue
       alive.add(o.id)
-      let m = pendingMarkers.get(o.id)
+      const path = [from, [o.lng, o.lat]]
+      let l = lines.get(o.id)
+      if (!l) {
+        l = new AMap.Polyline({ path, strokeColor: color.wait, strokeOpacity: 0.75, strokeWeight: 2, strokeStyle: 'dashed', strokeDasharray: [6, 5], zIndex: 100, bubble: true })
+        lines.set(o.id, l)
+        map.add(l)
+      } else l.setPath(path)
+    }
+    for (const [id, l] of lines) if (!alive.has(id)) { map.remove(l); lines.delete(id) }
+  }
+
+  // ---------- 等车的人：往外扩的水波纹。同一时刻只有几单，用标记就行 ----------
+  const waiting = new Map()
+  function drawWaiting() {
+    const alive = new Set()
+    for (const o of layers.orders ? latest.orders.filter(isPending) : []) {
+      alive.add(o.id)
+      let m = waiting.get(o.id)
       if (!m) {
-        m = new AMap.Marker({
-          content: '<div class="ripple"><i></i></div>',
-          offset: new AMap.Pixel(-9, -9),
-          zIndex: 135,
-          cursor: 'pointer',
-          extData: o.id,
-        })
-        m.on('click', () => { selected = { type: 'order', id: o.id }; showSelected(false); onSelect?.(selected); drawSpotlight() })
-        pendingMarkers.set(o.id, m)
+        m = new AMap.Marker({ content: '<div class="bd-wait"><b></b><b></b><i></i></div>', anchor: 'center', zIndex: 135, cursor: 'pointer', position: [o.lng, o.lat] })
+        m.on('click', () => select({ type: 'order', id: o.id }))
+        waiting.set(o.id, m)
         map.add(m)
       }
-      m.setPosition([o.lng, o.lat])
     }
-    for (const [id, m] of pendingMarkers) {
-      if (!alive.has(id)) { map.remove(m); pendingMarkers.delete(id) }
-    }
+    for (const [id, m] of waiting) if (!alive.has(id)) { map.remove(m); waiting.delete(id) }
   }
 
-  // 派单聚光：给一单等待派单的订单画出派单半径圈，连线指向圈内最近的 10 位空闲司机，
-  // 也就是后端贪心派单会按顺序去尝试的候选人
-  const radius = new AMap.Circle({
-    radius: 400,
-    strokeColor: COLORS.pending,
-    strokeOpacity: 0.45,
-    strokeWeight: 1.5,
-    strokeStyle: 'dashed',
-    strokeDasharray: [8, 6],
-    fillColor: COLORS.pending,
-    fillOpacity: 0.05,
-    bubble: true,
-    zIndex: 100,
-  })
-  const spotlightLabel = new AMap.Marker({ anchor: 'bottom-center', zIndex: 150, bubble: true })
-  let spotlightLines = new AMap.OverlayGroup()
-  let spotlightOn = false
-
+  // ---------- 派单聚光：最新等车的那一单，画出找车范围，连向圈里最近的几辆空车（后端会按这个顺序去派）----------
+  let spot = []
   function drawSpotlight() {
-    const o = spotlightOrder(latest, selected)
-    map.remove(spotlightLines)
-    spotlightLines = new AMap.OverlayGroup()
-    if (!o || !currentLayers?.orders) {
-      if (spotlightOn) { map.remove([radius, spotlightLabel]); spotlightOn = false }
-      return
-    }
+    map.remove(spot)
+    spot = []
+    const o = layers.orders ? spotlightOrder(latest, selected) : null
+    if (!o) return
     const { top, rangeKm } = candidatesOf(o, latest)
-    top.forEach((c, i) => {
-      spotlightLines.addOverlay(new AMap.Polyline({
-        path: [[o.lng, o.lat], [c.driver.lng, c.driver.lat]],
-        strokeColor: i === 0 ? COLORS.available : COLORS.pending,
-        strokeOpacity: i === 0 ? 0.95 : 0.35,
-        strokeWeight: i === 0 ? 3 : 1.2,
-        strokeStyle: i === 0 ? 'solid' : 'dashed',
-        showDir: i === 0,
-        zIndex: 105,
-        bubble: true,
-      }))
-    })
-    radius.setCenter([o.lng, o.lat])
-    radius.setRadius(rangeKm * 1000)
-    // 标签放在圈的正上方（纬度 1 度约 111 公里）
-    spotlightLabel.setPosition([o.lng, o.lat + rangeKm / 111])
-    spotlightLabel.setContent(`<div class="spot-label">${spotText(o, top)}</div>`)
-    if (!spotlightOn) { map.add([radius, spotlightLabel]); spotlightOn = true }
-    map.add(spotlightLines)
+    spot.push(new AMap.Circle({ center: [o.lng, o.lat], radius: rangeKm * 1000, strokeColor: color.wait, strokeOpacity: 0.75, strokeWeight: 1.5,
+      strokeStyle: 'dashed', strokeDasharray: [8, 7], fillColor: color.wait, fillOpacity: 0.09, bubble: true, zIndex: 90 }))
+    top.forEach((c, i) => spot.push(new AMap.Polyline({ path: [[o.lng, o.lat], [c.driver.lng, c.driver.lat]], strokeColor: color.wait,
+      strokeOpacity: i ? 0.28 : 1, strokeWeight: i ? 1.5 : 4, strokeStyle: i ? 'solid' : 'dashed', strokeDasharray: [2, 9], lineCap: 'round', zIndex: 95, bubble: true })))
+    const label = document.createElement('div')
+    label.className = 'bd-tip'
+    label.textContent = spotText(o, top)
+    // 贴在等车的人头顶。放在圈的顶上的话，圈一大就跑出屏幕了
+    spot.push(new AMap.Marker({ content: label, anchor: 'bottom-center', position: [o.lng, o.lat], offset: new AMap.Pixel(0, -24), zIndex: 150, bubble: true }))
+    map.add(spot)
   }
-  let currentLayers = null
 
-  // 选中的司机 / 乘客：外面套一个高亮圆圈，并弹出信息窗体
-  const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -12), closeWhenClickMap: true })
-  const halo = new AMap.Marker({
-    content: '<div class="halo"></div>',
-    offset: new AMap.Pixel(-14, -14),
-    zIndex: 140,
-    bubble: true,
-  })
-  let latest = null      // 最近一次快照
-  let selected = null    // { type: 'driver' | 'order', id }
-
-  function find(sel) {
-    if (!latest || !sel) return null
-    return sel.type === 'driver'
-      ? latest.drivers.find((d) => d.id === sel.id)
-      : latest.orders.find((o) => o.id === sel.id)
+  // ---------- 点车或订单看详情 ----------
+  const info = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -18), closeWhenClickMap: true })
+  info.on('close', () => { if (selected) { selected = null; drawSpotlight() } })
+  function showInfo() {
+    if (!selected) return
+    const item = (selected.type === 'driver' ? latest.drivers : latest.orders).find((x) => x.id === selected.id)
+    if (!item) { info.close(); return }
+    info.setContent(selected.type === 'driver' ? driverInfoHtml(item, latest.orders.find((o) => o.driverId === item.id)) : orderInfoHtml(item))
+    info.open(map, [item.lng, item.lat])
   }
-  function showSelected(move) {
-    const item = find(selected)
-    if (!item) { map.remove(halo); info.close(); return }
-    const pos = [item.lng, item.lat]
-    halo.setPosition(pos)
-    map.add(halo)
-    info.setContent(selected.type === 'driver'
-      ? driverInfoHtml(item, latest.orders.find((o) => o.driverId === item.id))
-      : orderInfoHtml(item))
-    info.open(map, pos)
-    // 订单放大到 17 级，派单圈和候选司机的连线看得清楚
-    if (move) map.setZoomAndCenter(Math.max(map.getZoom(), selected.type === 'order' ? 17 : 16), pos)
+  function select(sel) { selected = sel; showInfo(); drawSpotlight() }
+
+  // ---------- 动画：有车在开时才跑 ----------
+  let frame = 0
+  function tick() {
+    frame = 0
+    const now = performance.now()
+    drawLines(drawCars(now))
+    if (latest.drivers.length <= FEW && fleet.moving(now)) frame = requestAnimationFrame(tick)
   }
-  info.on('close', () => { if (selected) { selected = null; map.remove(halo); onSelect?.(null); drawSpotlight() } })
 
-  // 点击地图上的点：通知外面（列表跟着选中、滚动过去）
-  drivers.on('click', (e) => { selected = { type: 'driver', id: e.data.id }; showSelected(false); onSelect?.(selected); drawSpotlight() })
-  passengers.on('click', (e) => { selected = { type: 'order', id: e.data.id }; showSelected(false); onSelect?.(selected); drawSpotlight() })
-
-  // 司机 → 乘客 的连线，每次刷新整组替换
-  let lines = new AMap.OverlayGroup()
-  map.add(lines)
+  const paint = () => {
+    const { url, zoom } = CAR[theme]
+    el.style.setProperty('--sheet', `url(${url})`)
+    el.style.setProperty('--sheet-zoom', zoom)
+    setTheme(theme)
+  }
+  paint()
 
   return {
-    // layers：图层开关，{ available, dispatched, inService, orders, lines }
-    render(snapshot, layers) {
+    // layers：图层开关，{ available, busy, orders }
+    render(snapshot, on) {
+      const first = latest !== snapshot
       latest = snapshot
-      const pos = new Map()
-      const driverData = []
-      for (const d of snapshot.drivers) {
-        pos.set(d.id, [d.lng, d.lat])
-        if (showDriver(d.status, layers)) {
-          driverData.push({ lnglat: [d.lng, d.lat], style: d.status - DriverStatus.AVAILABLE, id: d.id, status: d.status })
-        }
-      }
-      drivers.setData(driverData)
-
-      currentLayers = layers
-      passengers.setData(layers.orders ? snapshot.orders.filter((o) => !isPending(o)).map((o) => ({
-        lnglat: [o.lng, o.lat], style: 0, id: o.id, status: o.status, driverId: o.driverId,
-      })) : [])
-      syncPendingMarkers(layers.orders ? snapshot.orders.filter(isPending) : [])
+      layers = on
+      if (first) fleet.update(snapshot.drivers, performance.now())
+      drawCrowd()
+      pickups.setData(on.orders ? snapshot.orders.filter((o) => !isPending(o)).map((o) => ({ lnglat: [o.lng, o.lat], style: 0, id: o.id })) : [])
+      drawWaiting()
       drawSpotlight()
-
-      const next = new AMap.OverlayGroup()
-      for (const o of layers.lines ? snapshot.orders : []) {
-        const from = o.driverId != null && pos.get(o.driverId)
-        if (!from) continue
-        next.addOverlay(new AMap.Polyline({
-          path: [from, [o.lng, o.lat]],
-          strokeColor: COLORS.pickup,
-          strokeOpacity: 0.85,
-          strokeWeight: 2,
-          strokeStyle: 'dashed',
-          strokeDasharray: [6, 4],
-          zIndex: 110,
-        }))
-      }
-      map.remove(lines)
-      map.add(next)
-      lines = next
-
-      // 选中的司机会移动：高亮圈和弹窗跟着走
-      if (selected) showSelected(false)
+      showInfo()
+      if (snapshot.drivers.length > FEW) {
+        drawLines(new Map(snapshot.drivers.map((d) => [d.id, [d.lng, d.lat]])))
+        drawCars(0)                                            // 从车少变成车多：把标记撤掉
+      } else if (!frame) frame = requestAnimationFrame(tick)
     },
-    // 列表里点了某一项：地图飞过去并弹窗；传 null 取消选中
-    focus(sel) {
-      selected = sel
-      if (sel) showSelected(true)
-      else { map.remove(halo); info.close() }
-      drawSpotlight()
+    setTheme(next) {
+      theme = next
+      color = PALETTE[next]
+      paint()
+      crowd.setStyle(carStyles())
+      pickups.setStyle(ringStyles())
+      lines.forEach((l) => l.setOptions({ strokeColor: color.wait }))
+      if (latest) drawSpotlight()
     },
-    // 底图风格：标准 / 浅色 / 深色
-    setMapStyle(style) {
-      map.setMapStyle(style)
-    },
-    destroy() {
-      map.destroy()
-    },
+    destroy() { cancelAnimationFrame(frame); map.destroy() },
   }
 }
