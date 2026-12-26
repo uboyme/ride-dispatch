@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 // 调真实模型。每个测试对应一种会出事的说法，D4 会扩成正式的评测集
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@EnabledIfEnvironmentVariable(named = "DASHSCOPE_API_KEY", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "RUN_LIVE", matches = "true")
 class IntentExtractorTest {
 
     @Autowired

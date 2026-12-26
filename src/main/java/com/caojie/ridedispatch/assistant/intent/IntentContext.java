@@ -35,7 +35,8 @@ public final class IntentContext {
         return OPEN + "\n" + neutralize(userText) + "\n" + CLOSE;
     }
 
-    private static String describe(Place p) {
+    // public：模型有时把这行原样抄回来，AssistantService 用同样的写法认出来
+    public static String describe(Place p) {
         return p == null ? "（未定）" : p.name() + "（" + p.district() + "）";
     }
 

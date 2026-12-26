@@ -38,6 +38,14 @@ class CardTextTest {
                 .contains("附近 3 公里内")      // 不能是 "3.0 公里"
                 .contains("5 分钟内")
                 .contains("不收费")
+                .startsWith("可以下单")          // 先说能不能下单，不然读起来像此路不通
                 .endsWith("确认一下行程：");
+    }
+
+    @Test
+    void sameTripSaysHowToOrderAndHowManyDrivers() {
+        assertThat(AssistantService.sameTripText(card(12), props)).contains("点“确认叫车”", "12 位", "600 米");
+        assertThat(AssistantService.sameTripText(card(20), props)).contains("20 位以上");   // 最多只数到 20
+        assertThat(AssistantService.sameTripText(card(0), props)).contains("可以下单");
     }
 }
