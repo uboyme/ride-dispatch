@@ -1,5 +1,7 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.assistant.trip.TripRoute;
+import com.caojie.ridedispatch.assistant.trip.TripRouteService;
 import com.caojie.ridedispatch.auth.*;
 import com.caojie.ridedispatch.common.BizException;
 import com.caojie.ridedispatch.common.ErrorCode;
@@ -28,6 +30,7 @@ public class DriverController {
     private final DriverService driverService;
     private final OrderService orderService;
     private final TokenStore tokenStore;
+    private final TripRouteService tripRouteService;
 
     // 注册时还没有 token，所以单独标成公开：方法上的声明优先于类上的
     @Operation(summary = "司机注册", description = "新司机默认离线，需要调用上线接口才能接单。注册即登录：返回司机信息和 token")
@@ -75,6 +78,13 @@ public class DriverController {
     public Result<RideOrder> currentOrder(CurrentUser user, @Parameter(description = "司机 ID", example = "1") @PathVariable Long id) {
         requireSelf(user, id);
         return Result.ok(orderService.currentOrderOfDriver(id));
+    }
+
+    @Operation(summary = "查询司机当前路线", description = "和乘客地图上是同一条；乘客那边还没查过时 data 为 null")
+    @GetMapping("/{id}/current-route")
+    public Result<TripRoute> currentRoute(CurrentUser user, @Parameter(description = "司机 ID", example = "1") @PathVariable Long id) {
+        requireSelf(user, id);
+        return Result.ok(tripRouteService.forDriver(id).orElse(null));
     }
 
     // 路径里的 id 是"我自称是谁"，必须和 token 里的司机一致，否则就是冒充别的司机。

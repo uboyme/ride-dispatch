@@ -1,5 +1,9 @@
 package com.caojie.ridedispatch.controller;
 
+import com.caojie.ridedispatch.assistant.trip.TripQuery;
+import com.caojie.ridedispatch.assistant.trip.TripRoute;
+import com.caojie.ridedispatch.assistant.trip.TripRouteService;
+import com.caojie.ridedispatch.assistant.trip.TripTrack;
 import com.caojie.ridedispatch.auth.CurrentUser;
 import com.caojie.ridedispatch.auth.RequireRole;
 import com.caojie.ridedispatch.auth.Role;
@@ -27,7 +31,8 @@ import java.math.BigDecimal;
 public class OrderController {
     private final OrderService orderService;
     private final PassengerPushHub pushHub;
-
+    private final TripQuery tripQuery;
+    private final TripRouteService tripRouteService;
 
     @Operation(summary = "乘客下单", description = "创建订单并立即尝试派单；附近没有空闲司机时，订单停在待派单，由定时任务重试")
     @RequireRole(Role.PASSENGER)
@@ -41,6 +46,23 @@ public class OrderController {
     @GetMapping("/{id}")
     public Result<RideOrder> get(CurrentUser user, @PathVariable Long id) {
         return Result.ok(orderService.getForPassenger(id, user.id()));
+    }
+
+    // 地址里没有订单号，只看"我现在这一单"：传订单号就得多校验一次是不是本人的，漏了就能看到别人的行踪
+    @Operation(summary = "我这一单的司机在哪", description = "地图每 3 秒查一次。没有进行中的订单时 data 为空；"
+            + "司机还没接单，或位置超过 30 秒没更新时，lng 和 lat 为空")
+    @RequireRole(Role.PASSENGER)
+    @GetMapping("/current/track")
+    public Result<TripTrack> track(CurrentUser user) {
+        return Result.ok(tripQuery.track(user.id()).orElse(null));
+    }
+
+    @Operation(summary = "我这一单怎么走", description = "地图画线用，订单状态变化时查一次就行。接单后到司机到达前是司机来接的路线（PICKUP），"
+            + "其他时候是起点到目的地（TRIP）；planned 为 false 表示高德没查到，只是一条直线")
+    @RequireRole(Role.PASSENGER)
+    @GetMapping("/current/route")
+    public Result<TripRoute> route(CurrentUser user) {
+        return Result.ok(tripRouteService.forPassenger(user.id()).orElse(null));
     }
 
     @Operation(summary = "乘客取消订单", description = "待派单、已派单免费；接单 3 分钟后或司机到达后取消收 5 元；行程中不能取消。"

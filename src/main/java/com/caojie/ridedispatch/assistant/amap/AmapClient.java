@@ -13,6 +13,7 @@ import tools.jackson.databind.JsonNode;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -70,7 +71,37 @@ public class AmapClient {
                 first.path("location"));
     }
 
-    // 统一发请求 + 检查 status；两个接口共用
+    // 驾车路线：沿着马路的一串 [经度, 纬度]；查不到路返回空列表
+    public List<double[]> drivingRoute(double fromLng, double fromLat, double toLng, double toLat) {
+        return routePoints(get(b -> b.path("/v3/direction/driving")
+                .queryParam("origin", lngLat(fromLng, fromLat))
+                .queryParam("destination", lngLat(toLng, toLat))
+                .queryParam("key", props.webKey())
+                .build()));
+    }
+
+    // 高德把路线切成很多小段（直行、右转……），每段一串坐标 "经度,纬度;经度,纬度"，这里接成一条线
+    static List<double[]> routePoints(JsonNode body) {
+        List<double[]> points = new ArrayList<>();
+        String last = "";
+        for (JsonNode step : body.path("route").path("paths").path(0).path("steps")) {
+            for (String p : text(step.path("polyline")).split(";")) {
+                // 上一段的终点就是下一段的起点，只留一个
+                if (p.isBlank() || p.equals(last)) continue;
+                last = p;
+                String[] lngLat = p.split(",");
+                points.add(new double[]{Double.parseDouble(lngLat[0]), Double.parseDouble(lngLat[1])});
+            }
+        }
+        return points;
+    }
+
+    // 高德要求坐标最多 6 位小数，司机上报的位置可能更长
+    static String lngLat(double lng, double lat) {
+        return String.format(Locale.ROOT, "%.6f,%.6f", lng, lat);
+    }
+
+    // 统一发请求 + 检查 status；三个接口共用
     private JsonNode get(Function<UriBuilder, URI> uri) {
         JsonNode body;
         try {
@@ -110,7 +141,7 @@ public class AmapClient {
     }
 
     // 高德的文字字段没值时不给空字符串，而是给 []，统一转成 ""
-    private String text(JsonNode node) {
+    private static String text(JsonNode node) {
         return node.isString() ? node.asString() : "";
     }
 }

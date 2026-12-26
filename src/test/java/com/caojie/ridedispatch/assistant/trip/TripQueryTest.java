@@ -10,6 +10,8 @@ import com.caojie.ridedispatch.service.DriverService;
 import com.caojie.ridedispatch.service.OrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
@@ -22,6 +24,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @SuppressWarnings("unchecked")
@@ -113,5 +116,50 @@ class TripQueryTest {
     void cannotCancelOnceTripStarted() {
         order.setStatus(OrderStatus.IN_PROGRESS);
         assertThat(query.cancelQuote(PASSENGER).orElseThrow().allowed()).isFalse();
+    }
+
+    // ---------- 地图上的那辆车 ----------
+
+    private TripTrack track(OrderStatus status) {
+        order.setStatus(status);
+        return query.track(PASSENGER).orElseThrow();
+    }
+
+    @Test
+    void trackShowsWhereTheCarIs() {
+        TripTrack t = track(OrderStatus.EN_ROUTE_TO_PICKUP);
+        assertThat(t.lng()).isEqualTo(116.397);
+        assertThat(t.lat()).isEqualTo(39.917);
+        assertThat(t.distanceMeters()).isBetween(1250, 1350);   // 和对话里"查进度"说的是同一个数
+        assertThat(t.etaMinutes()).isEqualTo(4);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = OrderStatus.class, names = {"PENDING_DISPATCH", "DISPATCHED"})
+    void driverWhoHasNotAcceptedIsNotTracked(OrderStatus status) {
+        assertThat(track(status).lng()).isNull();
+        verifyNoInteractions(redis);   // 连查都不查
+    }
+
+    @Test
+    void lostSignalShowsNoPositionInsteadOfAWrongOne() {
+        reportedSecondsAgo(60);
+        TripTrack t = track(OrderStatus.IN_PROGRESS);
+        assertThat(t.lng()).isNull();
+        assertThat(t.distanceMeters()).isNull();
+        assertThat(t.status()).isEqualTo(OrderStatus.IN_PROGRESS);   // 行程状态照样给，页面不会以为行程没了
+    }
+
+    @Test
+    void arrivedCarIsShownWithoutDistance() {
+        TripTrack t = track(OrderStatus.ARRIVED);
+        assertThat(t.lng()).isNotNull();
+        assertThat(t.distanceMeters()).isNull();
+    }
+
+    @Test
+    void nothingToTrackOnceTheTripIsOver() {
+        when(orderService.currentOrderOfPassenger(PASSENGER)).thenReturn(null);
+        assertThat(query.track(PASSENGER)).isEmpty();
     }
 }

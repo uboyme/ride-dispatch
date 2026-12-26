@@ -44,6 +44,9 @@ import java.util.concurrent.atomic.LongAdder;
  * <p>高峰场景：多个乘客线程并发下单、拉长行程，让大部分司机处于忙碌状态，例如
  * <pre>-Ddrivers=2000 -Dpassengers=5 -DorderIntervalMs=200 -DtripSeconds=60</pre>
  * 忙碌司机数 ≈ 每秒下单数 × 每单占用司机的时间。
+ *
+ * <p>演示场景：-DrealDrive=true 让车真的开过来接人、再开到目的地；-Dspread=0.06 把司机铺得更开，国贸、三里屯附近也有车。
+ * 压测不要开：以前的压测数据都是车在原地附近晃，开了就不能直接比。
  */
 public class DriverSimulator {
 
@@ -60,6 +63,10 @@ public class DriverSimulator {
     static final long REPORT_INTERVAL_MS = Long.getLong("reportIntervalMs", 3000); // 司机多久上报一次位置
     static final boolean PUSH_MODE = !"poll".equals(System.getProperty("mode", "push")); // push：WebSocket 推送；poll：轮询
     static final double CENTER_LNG = 116.400, CENTER_LAT = 39.910;
+    static final double SPREAD = Double.parseDouble(System.getProperty("spread", "0.02")); // 司机和上车点离中心最多多少度，0.02 约 2 公里
+    static final double END_SPREAD = SPREAD + 0.03;                                        // 目的地再远一点
+    static final boolean REAL_DRIVE = Boolean.getBoolean("realDrive");                     // 车真的沿路线开（演示用），默认只在原地附近晃
+    static final double RETURN_STEP = 0.002;        // 送完人离中心太远时，空车每次上报往回开多少度
     static final double ACCEPT_RATE = 0.7;          // 70% 接单
     static final double REJECT_RATE = 0.15;         // 15% 拒单，剩下 15% 不理，等着超时
 
@@ -89,6 +96,7 @@ public class DriverSimulator {
     static final AtomicInteger rejected = new AtomicInteger();
     static final AtomicInteger ignored = new AtomicInteger();
     static final AtomicInteger completed = new AtomicInteger();
+    static final AtomicInteger cancelledMidway = new AtomicInteger();   // 接单后、上车前乘客取消了（真人在页面上取消）
     static final AtomicInteger reOnline = new AtomicInteger();
     // 正在跑行程的司机数（接单成功 → 完成），用来看忙碌比例；统计窗口内每 10 秒采样一次
     static final AtomicInteger inTrip = new AtomicInteger();
@@ -156,7 +164,7 @@ public class DriverSimulator {
 
     private static void runDriver(int no) {
         long driverId;
-        double[] pos = {CENTER_LNG + random(-0.02, 0.02), CENTER_LAT + random(-0.02, 0.02)};
+        double[] pos = {CENTER_LNG + random(-SPREAD, SPREAD), CENTER_LAT + random(-SPREAD, SPREAD)};
 
         // 0. 按编号错开上线时间，避免所有司机同一瞬间涌入
         try {
@@ -177,6 +185,21 @@ public class DriverSimulator {
     static void reportLocation(long driverId, double[] pos) throws Exception {
         pos[0] += random(-0.0005, 0.0005);
         pos[1] += random(-0.0005, 0.0005);
+        if (REAL_DRIVE) {
+            // 送完人可能在很远的地方，不开回来的话，跑几单就没有车能接到中心附近的乘客了
+            pos[0] += towardsCenter(pos[0], CENTER_LNG);
+            pos[1] += towardsCenter(pos[1], CENTER_LAT);
+        }
+        report(driverId, pos);
+    }
+
+    // 离中心太远就往回走一步，在范围里就不动
+    static double towardsCenter(double at, double center) {
+        double away = at - center;
+        return Math.abs(away) <= SPREAD ? 0 : -Math.signum(away) * RETURN_STEP;
+    }
+
+    static void report(long driverId, double[] pos) throws Exception {
         driverPost(driverId, "/drivers/" + driverId + "/location", location(pos[0], pos[1]));
     }
 
@@ -328,7 +351,7 @@ public class DriverSimulator {
                 driverPost(driverId, "/drivers/" + driverId + "/online", location(pos[0], pos[1]));
                 reOnline.incrementAndGet();
             }
-            case "ORDER_CANCELLED" -> pushCancelled.incrementAndGet();   // 模拟器不会取消订单，收到了只计数
+            case "ORDER_CANCELLED" -> pushCancelled.incrementAndGet();   // 只计数：开车途中被取消，走下一步时会发现（TripCancelledException）
             default -> { }
         }
     }
@@ -362,8 +385,12 @@ public class DriverSimulator {
     // 不能当成"完成"：否则服务端的订单其实卡在半路，模拟器的统计却显示一切正常
     static void tripStep(long driverId, long orderId, String step) throws Exception {
         JsonNode r = driverPost(driverId, "/orders/" + orderId + "/" + step, null);
-        if (r.path("code").asInt() != 0) throw new IllegalStateException(step + " 失败：" + r);
+        int code = r.path("code").asInt();
+        if (code == 40902) throw new TripCancelledException();   // 订单已经不是我以为的状态：乘客取消了
+        if (code != 0) throw new IllegalStateException(step + " 失败：" + r);
     }
+
+    static final class TripCancelledException extends Exception { }
 
     // 跑完一趟行程：接单 → 出发 → 到达 → 上车 → 完成
     static void runTrip(long driverId, double[] pos, long orderId) throws Exception {
@@ -376,17 +403,65 @@ public class DriverSimulator {
         accepted.incrementAndGet();
         inTrip.incrementAndGet();
         try {
+            JsonNode order = REAL_DRIVE ? driverGet(driverId, "/drivers/" + driverId + "/current-order").path("data") : null;
             tripStep(driverId, orderId, "depart");
-            driveFor(driverId, pos, TRIP_MS / 4);       // 开车去接乘客
+            drive(driverId, pos, order, "start", TRIP_MS / 4);     // 开车去接乘客
             tripStep(driverId, orderId, "arrive");
-            driveFor(driverId, pos, TRIP_MS / 8);       // 等乘客上车
+            drive(driverId, pos, null, null, TRIP_MS / 8);         // 等乘客上车，车不走
             tripStep(driverId, orderId, "pickup");
-            driveFor(driverId, pos, TRIP_MS * 5 / 8);   // 行程中
+            drive(driverId, pos, order, "end", TRIP_MS * 5 / 8);   // 行程中
             tripStep(driverId, orderId, "complete");
             completed.incrementAndGet();
+        } catch (TripCancelledException e) {
+            cancelledMidway.incrementAndGet();
         } finally {
             inTrip.decrementAndGet();
         }
+    }
+
+    // 用 millis 这么久开到订单的起点（"start"）或终点（"end"）；where 为空表示停着等人
+    static void drive(long driverId, double[] pos, JsonNode order, String where, long millis) throws Exception {
+        if (!REAL_DRIVE) {
+            driveFor(driverId, pos, millis);
+            return;
+        }
+        Road road = null;
+        boolean onRoute = false;
+        if (where != null) {
+            double[] target = {order.path(where + "Lng").asDouble(), order.path(where + "Lat").asDouble()};
+            road = Road.straight(pos, target);
+        }
+        long end = System.currentTimeMillis() + millis;
+        while (running) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return;
+            long step = Math.min(REPORT_INTERVAL_MS, left);
+            Thread.sleep(step);
+            if (road != null) {
+                // 路线是乘客打开地图时才查的，可能比出发晚一点，所以没拿到就先直着开，下一步再问一次
+                if (!onRoute) {
+                    List<double[]> route = currentRoute(driverId);
+                    if (!route.isEmpty()) {
+                        road = Road.along(pos, route);
+                        onRoute = true;
+                    }
+                }
+                // 剩余时间里走完剩余的路，所以每一步的速度一样，最后一步刚好到
+                double[] next = road.advance((double) step / left);
+                pos[0] = next[0];
+                pos[1] = next[1];
+            }
+            report(driverId, pos);
+        }
+    }
+
+    // 乘客地图上画的那条路；没人看地图（比如模拟乘客）时为空
+    static List<double[]> currentRoute(long driverId) throws Exception {
+        List<double[]> points = new ArrayList<>();
+        for (JsonNode p : driverGet(driverId, "/drivers/" + driverId + "/current-route").path("data").path("points")) {
+            points.add(new double[]{p.path(0).asDouble(), p.path(1).asDouble()});
+        }
+        return points;
     }
 
     // 跑行程的这段时间里也照常每 3 秒上报位置：真实的司机在接人、送人时位置一直在变，乘客要看车到哪了
@@ -435,8 +510,8 @@ public class DriverSimulator {
             try {
                 String body = String.format(Locale.ROOT,
                         "{\"serviceType\":1,\"startLng\":%.6f,\"startLat\":%.6f,\"startAddress\":\"模拟起点\",\"endLng\":%.6f,\"endLat\":%.6f,\"endAddress\":\"模拟终点\"}",
-                        CENTER_LNG + random(-0.02, 0.02), CENTER_LAT + random(-0.02, 0.02),
-                        CENTER_LNG + random(-0.05, 0.05), CENTER_LAT + random(-0.05, 0.05));
+                        CENTER_LNG + random(-SPREAD, SPREAD), CENTER_LAT + random(-SPREAD, SPREAD),
+                        CENTER_LNG + random(-END_SPREAD, END_SPREAD), CENTER_LAT + random(-END_SPREAD, END_SPREAD));
                 // 乘客是谁由 token 决定，请求体里不再有 passengerId
                 String token = passengerTokens.get(Math.floorMod(nextPassenger.getAndIncrement(), passengerTokens.size()));
                 JsonNode r = post("/orders", body, token);
@@ -480,9 +555,9 @@ public class DriverSimulator {
     }
 
     static void printStats() {
-        System.out.printf("下单 %d（乘客忙跳过 %d）｜接单 %d｜接单失败 %d｜拒单 %d｜不理 %d｜完成 %d｜重新上线 %d｜出错 %d｜行程中 %d%n",
+        System.out.printf("下单 %d（乘客忙跳过 %d）｜接单 %d｜接单失败 %d｜拒单 %d｜不理 %d｜完成 %d｜中途取消 %d｜重新上线 %d｜出错 %d｜行程中 %d%n",
                 ordersCreated.get(), passengerBusy.get(), accepted.get(), acceptFailed.get(), rejected.get(),
-                ignored.get(), completed.get(), reOnline.get(), errors.get(), inTrip.get());
+                ignored.get(), completed.get(), cancelledMidway.get(), reOnline.get(), errors.get(), inTrip.get());
     }
 
     // 预热之后的接口耗时报告，按请求数从多到少排序

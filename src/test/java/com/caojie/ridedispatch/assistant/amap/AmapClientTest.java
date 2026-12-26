@@ -41,4 +41,17 @@ class AmapClientTest {
         System.out.println("国贸 → " + resolver.resolve("国贸"));
         System.out.println("万达广场 → " + resolver.resolve("万达广场"));
     }
+
+    @Test
+    void drivingRouteFollowsTheRoad() {
+        // 国贸 → 北京站，直线约 3 公里
+        List<double[]> points = client.drivingRoute(116.461, 39.909, 116.427, 39.903);
+        System.out.println("国贸 → 北京站，共 " + points.size() + " 个点");
+
+        assertThat(points).hasSizeGreaterThan(10);   // 只有两三个点就是直线，没沿着马路走
+        assertThat(points).allSatisfy(p -> {
+            assertThat(p[0]).isBetween(116.3, 116.6);
+            assertThat(p[1]).isBetween(39.8, 40.0);
+        });
+    }
 }
