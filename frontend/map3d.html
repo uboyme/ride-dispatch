@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D 底图小样</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}
+body{font:16px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d2b4f;background:#dfe6ee}
+body.night{background:#0d1330}
+#map{position:absolute;inset:0}
+button,input,select{font:inherit}
+.tools{position:absolute;right:20px;top:20px;z-index:5;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;max-width:min(760px,90vw)}
+.tools button,.tools label{background:#fff;color:#1d2b4f;border:0;border-radius:20px;padding:9px 16px;font-size:14px;cursor:pointer;display:flex;gap:8px;align-items:center}
+.tools select,.tools input{border:0;background:none;font-size:14px;color:inherit}.tools input[type=range]{width:110px}
+.she{position:absolute;left:6px;bottom:0;width:min(396px,30vw);z-index:4;animation:sway 4.6s ease-in-out infinite;transform-origin:50% 100%;pointer-events:none}
+@keyframes sway{50%{transform:scaleY(1.012)}}
+.say{position:absolute;z-index:4;left:min(384px,30vw);right:44px;bottom:40px;background:#fff;border-radius:26px;padding:22px 30px;box-shadow:0 16px 44px #35507a3d}
+.say:before{content:"";position:absolute;left:-25px;bottom:92px;border:15px solid transparent;border-right:26px solid #fff;border-left:0}
+.night .say{background:#f4f6ff;box-shadow:0 16px 50px #0008}
+.say p{margin:0;font-size:clamp(18px,2vw,27px);line-height:1.42;font-weight:650;min-height:2.84em}
+.say .row{display:flex;gap:10px;margin-top:14px}.say .row span{height:46px;border-radius:23px;background:#e6effa;padding:0 20px;display:flex;align-items:center;color:#51618a}.say .row span:nth-child(3){flex:1}.say .row b{height:46px;border-radius:23px;background:#ff7a2f;color:#fff;padding:0 24px;display:flex;align-items:center}
+.car{position:relative;width:0;height:0}.car i{position:absolute;background-size:600% 600%;transform:translate(-50%,-50%)}
+.tag{position:absolute;left:0;bottom:46px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:#fff;border-radius:13px;padding:8px 14px 8px 8px;font-weight:600;font-size:15px;white-space:nowrap;box-shadow:0 8px 22px #0003;color:#1d2b4f}
+.tag:after{content:"";position:absolute;left:50%;bottom:-8px;margin-left:-9px;border:9px solid transparent;border-top-color:#fff;border-bottom:0}
+.tag em{font-style:normal;background:#1450b8;color:#fff;border-radius:4px;padding:2px 8px;box-shadow:inset 0 0 0 2px #1450b8,inset 0 0 0 3px #fff;letter-spacing:.5px}
+.pin{position:relative;width:40px;height:52px}.pin span{position:absolute;left:46px;top:4px;background:#fff;border-radius:10px;padding:4px 11px;font-weight:650;white-space:nowrap;color:#1d2b4f}
+#err{position:absolute;inset:auto 20px auto 20px;top:80px;z-index:9;background:#fff;border-radius:12px;padding:14px 18px;color:#b23c17;white-space:pre-wrap;display:none}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="tools">
+  <button id="theme"></button><button id="cam"></button>
+  <label>底图<select id="style"></select></label>
+  <label>楼<select id="bld"><option value="own">换成我们的颜色</option><option value="amap">高德自带</option></select></label>
+  <label>倾斜<input id="pitch" type="range" min="0" max="70" value="55"></label>
+  <label>远近<input id="zoom" type="range" min="13" max="18.5" step="0.1" value="16.6"></label>
+</div>
+<div id="err" role="alert"></div>
+<svg class="she" id="she" viewBox="0 0 414 470" role="img" aria-label="小派"></svg>
+<div class="say"><p id="words" aria-live="polite"></p><div class="row"><span>他到哪了</span><span>帮我取消</span><span>和小派说点什么（小样，不能输入）</span><b>发送</b></div></div>
+<script type="module" src="/src/demo3d/main.js"></script>
+</body>
+</html>
