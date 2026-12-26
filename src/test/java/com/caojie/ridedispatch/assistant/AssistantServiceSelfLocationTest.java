@@ -82,6 +82,6 @@ class AssistantServiceSelfLocationTest {
         AssistantReply reply = service.chat(PASSENGER, "去公司", null);
 
         verify(placeResolver, never()).resolve(anyString());   // 关键：什么都没拿去搜
-        assertThat(reply.text()).isEqualTo("要去哪里？");
+        assertThat(reply.text()).contains("公司", "我不知道具体在哪");   // 说清楚为什么还要再问一遍
     }
 }

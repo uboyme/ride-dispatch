@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 // 冒烟测试：只验证"Key + 地址 + 模型名"这条链路能通
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@EnabledIfEnvironmentVariable(named = "DASHSCOPE_API_KEY", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "RUN_LIVE", matches = "true")
 class BailianSmokeTest {
 
     @Autowired

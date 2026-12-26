@@ -9,8 +9,8 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// 要调真实的高德接口：没配 Key 就跳过，别人拉代码不会失败
-@EnabledIfEnvironmentVariable(named = "AMAP_WEB_KEY", matches = ".+")
+// 要调真实的高德接口，设了 RUN_LIVE=true 才跑：平时跑全部测试时，网络一抖就红，会让人习惯性地忽略红灯
+@EnabledIfEnvironmentVariable(named = "RUN_LIVE", matches = "true")
 class AmapClientTest {
 
     private final AmapClient client = new AmapClient(

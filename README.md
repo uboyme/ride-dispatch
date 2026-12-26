@@ -191,6 +191,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mysql redis
 
 `.env` 只对 docker compose 生效。IDEA 的运行配置要自己填环境变量 `DB_PASSWORD`、`MQ_PASSWORD`、`DASHSCOPE_API_KEY`、`AMAP_WEB_KEY`；测试最好填在 JUnit 的配置模板里（Run → Edit Configurations → Edit configuration templates → JUnit），新建的测试配置会自动带上。要在 IDEA 里启动应用本身时，先 `docker compose stop app` 让出 8080。
 
+调真实接口的测试（高德、百炼）默认跳过，设 `RUN_LIVE=true` 才跑。
+
 **运行司机模拟器**：用 IDE 打开项目，运行 `src/test/java/.../simulator/DriverSimulator.java` 的 `main` 方法。它会创建 10 个司机并持续下单，跑 2 分钟后打印统计。司机数、时长等可以用 VM 参数调整，压测步骤见 [docs/BENCHMARK.md](docs/BENCHMARK.md)。
 
 看大屏推荐这组参数（300 个司机、每秒约 2.6 单、跑 15 分钟，约一半司机在忙）：

@@ -20,7 +20,7 @@ import java.util.List;
 public class NearbyDrivers {
 
     // 最多数到 20：超过 20 位对乘客来说都是"很多"，显示"20+"即可，不用把整片区域的司机都捞出来
-    static final int COUNT_LIMIT = 20;
+    public static final int COUNT_LIMIT = 20;
 
     private final StringRedisTemplate redis;
     private final RideDispatchProperties properties;

@@ -5,6 +5,7 @@ import com.caojie.ridedispatch.assistant.amap.Place;
 import com.caojie.ridedispatch.assistant.fare.FareEstimator;
 import com.caojie.ridedispatch.assistant.fare.NearbyDrivers;
 import com.caojie.ridedispatch.assistant.intent.Intent;
+import com.caojie.ridedispatch.assistant.intent.IntentContext;
 import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.assistant.intent.RideIntent;
 import com.caojie.ridedispatch.assistant.place.PersonalPlace;
@@ -121,7 +122,7 @@ public class AssistantService {
             step = choose(session, choiceIndex);
         } else if (text == null || text.isBlank()) {
             step = session.choosingFor() != null
-                    ? Step.reply(session, AssistantReply.choices("请从这几个里选一个：", session.choices()), TraceOutcome.REPROMPT)
+                    ? repromptChoices(session)
                     : Step.reply(session, AssistantReply.text("告诉我从哪里出发、要去哪里吧。"), TraceOutcome.REPROMPT);
         } else {
             RideIntent intent = understand(session, text, progress, trace);
@@ -150,7 +151,9 @@ public class AssistantService {
 
     // 第一句里提到的终点，起点定了之后接着处理，不再问乘客一遍
     private Step resumePendingTo(Session s, ChatProgress progress, TurnTrace trace) {
-        if (s.to() != null || s.pendingTo() == null) {
+        // 不看 s.to() 有没有值：记下来的是他最近一次说的终点，比已经定好的那个新
+        // （已经要去望京，又说"从万达广场去国贸"，选完是哪个万达，终点要换成国贸）
+        if (s.pendingTo() == null) {
             return Step.next(s);
         }
         return fill(s.forgetPendingTo(), Slot.TO, s.pendingTo(), progress, trace);
@@ -159,10 +162,14 @@ public class AssistantService {
     // 乘客点了第几个候选
     private Step choose(Session s, int index) {
         if (index < 0 || index >= s.choices().size()) {
-            return Step.reply(s, AssistantReply.choices("请从这几个里选一个：", s.choices()), TraceOutcome.REPROMPT);
+            return repromptChoices(s);
         }
         Place picked = s.choices().get(index);
         return Step.next(s.choosingFor() == Slot.FROM ? s.withFrom(picked) : s.withTo(picked));
+    }
+
+    private static Step repromptChoices(Session s) {
+        return Step.reply(s, AssistantReply.choices("请从这几个里选一个：", s.choices()), TraceOutcome.REPROMPT);
     }
 
     // 调一次模型，把这句话变成意图。整轮对话只有这里用到模型
@@ -205,19 +212,32 @@ public class AssistantService {
         // 先把固定流程的答案备好，只多花几毫秒查库；ReAct 没答出来就用它
         AssistantReply fallback = answers(passengerId, intent, text);
         if (fallback == null) {
+            if (s.choosingFor() != null) return repromptChoices(s);
             Optional<TripProgress> trip = tripQuery.progress(passengerId);
-            if (trip.isEmpty()) {
-                return Step.reply(s, AssistantReply.text("我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。"),
-                        TraceOutcome.NOT_SUPPORTED);
-            }
+            if (trip.isEmpty()) return offTopic(s);
             // 模型说和叫车无关，但乘客手上有单：多半还是在说这一单（"车是什么颜色的，我下楼找找"），
             // 别一句话打发，继续往下查；查不出来就把这一单的情况告诉他
             fallback = AssistantReply.progress("我只能帮忙叫车相关的事。你这一单：" + TripReplies.progress(trip.get()), trip.get());
+        } else if (s.cardId() != null && fallback.progress() == null
+                && intent.intents().equals(List.of(Intent.ASK_PROGRESS))) {
+            // 卡出了、还没下单，这时问"现在有车了吗"，问的只能是这一趟：重新算附近司机，出一张新卡
+            return Step.next(s);
         }
         progress.stage("正在帮你查……");
         AssistantReply reply = askAgent(passengerId, text, trace);
         return reply != null ? Step.reply(s, reply, TraceOutcome.ANSWERED)
                 : Step.reply(s, fallback, TraceOutcome.FALLBACK);
+    }
+
+    // 没有订单，话又和叫车对不上：看他叫车进行到哪一步，接着那一步说，别让他觉得前面白说了
+    private static Step offTopic(Session s) {
+        if (s.asking() != null) {
+            return Step.reply(s, AssistantReply.text("我只能帮忙叫车相关的事。"
+                    + (s.asking() == Slot.FROM ? "从哪里出发？" : "要去哪里？")), TraceOutcome.REPROMPT);
+        }
+        if (s.cardId() != null) return Step.next(s);   // 卡已经出了：再出一次，见 advance
+        return Step.reply(s, AssistantReply.text("我是叫车助手，只能帮你叫车哦。告诉我从哪里到哪里吧。"),
+                TraceOutcome.NOT_SUPPORTED);
     }
 
     // 没答出来就返回 null，不抛异常：话已经听懂了，答案也备好了，不该让乘客看到"助手有点忙"
@@ -282,10 +302,23 @@ public class AssistantService {
         if (intent.departLater()) {
             return Step.reply(s, AssistantReply.text("目前只支持现在出发，暂不支持预约。"), TraceOutcome.DEPART_LATER);
         }
-        // 模型偶尔会把"我这里""公司"这类说法当成地名填进来，代码兜底：当作没说。
-        // 下面只用 from、to，不再直接用 intent.from()/to()
-        String from = searchable(intent.from());
-        String to = searchable(intent.to());
+        // 模型填的地点先过两道代码检查，不合格的当作没说：
+        // "我这里""公司"这类搜不了的；把已经定好的地点原样抄回来的
+        String from = changed(searchable(intent.from()), s.from());
+        String to = changed(searchable(intent.to()), s.to());
+        boolean fromPersonal = PersonalPlace.matches(intent.from());
+        boolean toPersonal = PersonalPlace.matches(intent.to());
+
+        // 正在选候选，这句话既没选、也没说新地点（只有两个候选却说"第五个"）：把候选再列一遍。
+        // 往下走会变成问"从哪里出发？"，候选就丢了
+        if (s.choosingFor() != null && from == null && to == null && !fromPersonal && !toPersonal) {
+            return repromptChoices(s);
+        }
+        if (fromPersonal) {
+            Session next = s.asking(Slot.FROM);
+            return Step.reply(to == null ? next : next.rememberTo(to),
+                    AssistantReply.text(unknownPlace(intent.from())), TraceOutcome.ASK_FROM);
+        }
         if (from != null) {
             Step st = fill(s, Slot.FROM, from, progress, trace);
             if (st.reply() != null) {
@@ -299,8 +332,23 @@ public class AssistantService {
             Step st = fill(s, Slot.TO, to, progress, trace);
             if (st.reply() != null) return st;
             s = st.session();
+        } else if (toPersonal) {
+            return Step.reply(s.asking(Slot.TO), AssistantReply.text(unknownPlace(intent.to())), TraceOutcome.ASK_TO);
         }
         return Step.next(s);
+    }
+
+    // 只反问"要去哪里？"的话，乘客会觉得"我不是说了回家吗"：要说清楚为什么还得再说一遍
+    private static String unknownPlace(String words) {
+        return "你说的“" + words + "”，我不知道具体在哪，我这里没有存你的常用地址。告诉我小区名、楼名或附近的地标吧。";
+    }
+
+    // 模型偶尔把对话状态里已经定好的地点原样抄回来（乘客其实只说了"确认"）：当作没说。
+    // 拿"王府井步行街（东城区）"再去搜一次，可能搜出别的候选，又让他选一遍
+    private static String changed(String words, Place current) {
+        boolean same = words != null && current != null
+                && (words.equals(current.name()) || words.equals(IntentContext.describe(current)));
+        return same ? null : words;
     }
 
     // 能不能拿去高德搜："我这里"（自己所在的位置）和"家、公司"（系统没存地址）都不行，返回 null 当作没说
@@ -334,18 +382,32 @@ public class AssistantService {
         }
         ConfirmCard card = buildCard(passengerId, s);
         store.saveCard(card);
-        return Step.reply(s.withCard(card.id()), AssistantReply.card(cardText(card, properties), card), TraceOutcome.CARD);
+        // 地点一改，旧卡号就清掉了（Session.withFrom / withTo）。还在，说明行程没变：乘客在打字说"确认"，
+        // 或者问现在有没有车。司机数和有效期都重新算，出一张新卡，旧卡作废。
+        // 打字永远不下单：听错一句话就会真的叫来一辆车，所以必须点按钮
+        String text = s.cardId() == null ? cardText(card, properties) : sameTripText(card, properties);
+        return Step.reply(s.withCard(card.id()), AssistantReply.card(text, card), TraceOutcome.CARD);
     }
 
-    // 附近没车时，下单前就说清楚：范围多大、等不到会怎样、等的时候能不能反悔。
-    // 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 quoteCancelFee
     static String cardText(ConfirmCard card, RideDispatchProperties p) {
-        if (card.nearbyCount() > 0) {
-            return "确认一下行程：";
-        }
-        return "附近 " + plain(p.dispatchRadiusKm()) + " 公里内暂时没有空闲司机，下单后可能要等一会儿。"
-                + "等待中随时可以取消，不收费；" + p.dispatchGiveUpMinutes() + " 分钟内还派不出去，"
-                + "订单会自动取消，同样不收费。确认一下行程：";
+        return (card.nearbyCount() > 0 ? "" : noDriverText(p)) + "确认一下行程：";
+    }
+
+    static String sameTripText(ConfirmCard card, RideDispatchProperties p) {
+        String lead = "行程没变。要叫车请点“确认叫车”，想换地方直接说“改成去……”。";
+        if (card.nearbyCount() == 0) return lead + noDriverText(p);
+        String count = card.nearbyCount() >= NearbyDrivers.COUNT_LIMIT
+                ? NearbyDrivers.COUNT_LIMIT + " 位以上" : card.nearbyCount() + " 位";
+        return lead + "附近现在有 " + count + "空闲司机，最近的约 " + card.nearestMeters() + " 米。";
+    }
+
+    // 附近没车时，下单前就说清楚：能不能下单、范围多大、等不到会怎样、等的时候能不能反悔。
+    // 先说"可以下单"：先说没有司机的话，读起来像此路不通。
+    // 数字和派单规则读同一份配置；"不收费"已核对 systemCancel 和 quoteCancelFee
+    private static String noDriverText(RideDispatchProperties p) {
+        return "可以下单，我会接着帮你找车。附近 " + plain(p.dispatchRadiusKm()) + " 公里内暂时没有空闲司机，可能要等一会儿；"
+                + "等待中随时可以取消，不收费。" + p.dispatchGiveUpMinutes() + " 分钟内还派不出去，"
+                + "订单会自动取消，同样不收费。";
     }
 
     // 3.0 → "3"，2.5 → "2.5"：给乘客看的数字不要带多余的 .0
