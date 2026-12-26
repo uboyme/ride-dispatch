@@ -29,8 +29,12 @@ public final class TripMessages {
 
     public static String driverDesc(Driver d) {
         if (d == null) return "车辆信息可以在订单里查看";
-        String who = d.getName() == null || d.getName().isBlank() ? "司机" : d.getName().charAt(0) + "师傅";
-        return who + "，" + nz(d.getCarColor()) + nz(d.getCarModel()) + "，车牌 " + nz(d.getCarPlate());
+        return driverName(d) + "，" + nz(d.getCarColor()) + nz(d.getCarModel()) + "，车牌 " + nz(d.getCarPlate());
+    }
+
+    // 只给姓氏，不把司机的全名告诉乘客
+    public static String driverName(Driver d) {
+        return d.getName() == null || d.getName().isBlank() ? "司机" : d.getName().charAt(0) + "师傅";
     }
 
     private static String plate(Driver d) {
