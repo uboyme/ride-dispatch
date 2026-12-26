@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError, assistantStatus, confirmCard, createOrder, nearbyCars } from './api.js'
 import { useChat } from './useChat.js'
 import { useTrip } from './useTrip.js'
-import { askCancel, HELLO, narrate, resting, spoken, thinking } from './voice.js'
+import { askCancel, HELLO, narrate, ONE_AT_A_TIME, resting, spoken, thinking } from './voice.js'
 import TripMap from './TripMap.vue'
 import Xiaopai from './Xiaopai.vue'
 import ConfirmCard from './ConfirmCard.vue'
@@ -51,7 +51,7 @@ const activeCard = computed(() => {
   const m = messages.value.findLast((x) => x.card)
   return m && !m.used ? m : null
 })
-const choices = computed(() => (last.value?.choices?.length && !pending.value ? last.value.choices : null))
+const choices = computed(() => (!trip.value && last.value?.choices?.length && !pending.value ? last.value.choices : null))
 // 对话里说了"取消订单"，后端给出的取消报价
 const cancelOffer = computed(() => (last.value?.cancel?.allowed && !last.value.used && trip.value?.canCancel ? last.value : null))
 const answering = computed(() => last.value?.who === 'bot' && (!trip.value || cancelOffer.value || now.value - last.value.at < ANSWER_MS))
@@ -60,7 +60,7 @@ const line = computed(() => {
   if (problem.value) return { mood: 'look', text: problem.value }
   if (asking.value && trip.value) return askCancel(trip.value.cancelFee)
   if (pending.value) return thinking(pending.value.text)
-  if (answering.value) return spoken(last.value)
+  if (answering.value) return trip.value && (last.value.card || last.value.choices?.length) ? ONE_AT_A_TIME : spoken(last.value)
   if (trip.value && stage.value) return narrate({ stage: stage.value, trip: trip.value, track: track.value, sinceMs: now.value - since.value })
   if (reason.value) return resting(reason.value)
   if (mode.value === 'form') return { mood: 'smile', text: '行，直接选地点也可以。' }
@@ -130,6 +130,8 @@ async function send(text = draft.value) {
   draft.value = ''
   asking.value = false
   problem.value = ''
+  // 上一趟已经到了，乘客没点"再叫一辆"就接着说：当作开始新的一趟，不然新的确认卡会被上一单挡住
+  if (stage.value === 'done') clear()
   await say({ text })
   // 模型那边出了问题：看看是不是整个用不了了
   if (messages.value.at(-1)?.error >= 50302) checkAssistant()

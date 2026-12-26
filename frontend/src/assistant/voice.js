@@ -42,6 +42,9 @@ export function narrate({ stage, trip, track, sinceMs }) {
 
 export const HELLO = { mood: 'smile', text: '嗨，我是小派。要去哪儿？说一声，我帮你叫车。' }
 
+// 行程中又说要去别的地方：同一时间只能有一单，不能给一张点不了的卡
+export const ONE_AT_A_TIME = { mood: 'look', text: '你这趟还没结束呢。等到了，或者先取消这单，我再帮你叫下一辆。' }
+
 // 取消前先把钱说清楚
 export function askCancel(fee) {
   return Number(fee) > 0
