@@ -5,5 +5,7 @@ body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI",
 /* 高德要求标志和版权文字必须看得见。左下角放了我们自己的东西，所以挪到右下角 */
 .amap-logo { left: auto !important; right: 168px !important; bottom: var(--logo-bottom, 6px) !important; }
 .amap-copyright { left: auto !important; right: 12px !important; bottom: var(--logo-bottom, 6px) !important; }
+/* 夜里标志和版权的黑字会融进底图，垫一块浅色 */
+[data-theme='night'] :is(.amap-logo, .amap-copyright) { padding: 2px 6px; border-radius: 6px; background: #ffffffd0; }
 /* 高德的夜景底图太暗，路都快看不见了，提亮一点。只动底图，不动标记和界面 */
 [data-theme='night'] canvas { filter: brightness(1.5) saturate(1.1); }

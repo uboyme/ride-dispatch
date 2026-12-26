@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { askCancel, narrate, resting, spoken, thinking } from './voice.js'
+import { announce, askCancel, narrate, resting, spoken, thinking } from './voice.js'
 
 const trip = { status: 40, startAddress: '国贸商城', endAddress: '望京SOHO', fee: 38, driverName: '张师傅', carPlate: '京A12345', carDesc: '白色大众朗逸' }
 const say = (stage, track, sinceMs = 60_000, t = trip) => narrate({ stage, trip: t, track, sinceMs }).text
@@ -54,4 +54,14 @@ test('出错时说人话，不认识的错误用后端的说明', () => {
   assert.equal(spoken({ error: 40905, text: '你还有进行中的订单' }).text, '你还有进行中的订单')
   assert.match(resting('QUOTA_EXHAUSTED').text, /名额用完啦。直接选地点/)
   assert.match(resting('以后新加的原因').text, /照样帮你叫车/)
+})
+
+test('行程推送换成小派的话，钱和车牌不能丢', () => {
+  assert.equal(announce(30, '司机已接单：张师傅，白色大众朗逸，车牌 京A12345。'), '叫到啦！张师傅来接你，白色大众朗逸，车牌京A12345。')
+  assert.match(announce(30, '司机已接单：车辆信息可以在订单里查看。'), /^叫到啦/)
+  assert.equal(announce(40, '司机正在赶来接你，车牌 京A12345。'), null)
+  assert.match(announce(80, '订单已取消，收取取消费 5 元。'), /收了 5 块/)
+  assert.match(announce(80, '订单已取消，没有收取任何费用。'), /没有收钱/)
+  // 不是乘客自己取消的，要保留原因
+  assert.match(announce(80, '长时间没有司机接单，订单已自动取消，没有收取任何费用。'), /长时间没有司机接单/)
 })

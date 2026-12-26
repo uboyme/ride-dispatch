@@ -16,6 +16,7 @@ export function stageOf(status) {
   return { [S.ARRIVED]: 'arrived', [S.RIDING]: 'riding', [S.COMPLETED]: 'done' }[status] ?? null
 }
 
+// say(status, text)：有值得告诉乘客的变化
 export function useTrip({ say }) {
   const trip = ref(null)            // 当前这一单，行程结束后保留到乘客点"再叫一辆"
   const track = shallowRef(null)    // 最近一次位置
@@ -81,19 +82,19 @@ export function useTrip({ say }) {
   function complete(id, text) {
     ended.add(id)
     if (trip.value?.orderId === id) trip.value = { ...trip.value, status: S.COMPLETED, canCancel: false }
-    say(text)
+    say(S.COMPLETED, text)
   }
   function cancelled(id, text) {
     ended.add(id)
     if (trip.value?.orderId === id) clear()
-    say(text)
+    say(S.CANCELLED, text)
   }
 
   function onPush(p) {
     if (ended.has(p.orderId)) return
     if (p.status === S.COMPLETED) return complete(p.orderId, p.text)
     if (p.status === S.CANCELLED) return cancelled(p.orderId, p.text)
-    say(p.text)
+    say(p.status, p.text)
     if (trip.value?.orderId === p.orderId) trip.value = { ...trip.value, status: p.status }
     load().catch(() => {})
   }
