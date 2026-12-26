@@ -72,11 +72,11 @@ public class TripQuery {
         return Optional.of(new CancelQuote(o.getId(), o.getStatus(), allowed, fee,
                 o.getStartAddress(), o.getEndAddress()));
     }
-
-    private record Position(double lng, double lat) {}
+    // 不写 private：同一个包里的 TripRouteService 也要用
+    record Position(double lng, double lat) {}
 
     // 司机最近一次上报的位置；太久没更新就当作没有，宁可不显示，也不显示一个错的
-    private Optional<Position> freshPosition(Long driverId) {
+    Optional<Position> freshPosition(Long driverId) {
         String id = driverId.toString();
         Double last = redis.opsForZSet().score(DriverService.HEARTBEAT_KEY, id);
         if (last == null || System.currentTimeMillis() - last > STALE_MS) return Optional.empty();
