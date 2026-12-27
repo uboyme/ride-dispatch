@@ -24,6 +24,7 @@ public class AssistantTrace {
     private String agent;
     private String outcome;
     private String cardId;
+    private Boolean ordered;           // 插入时为空，用数据库默认值 0；下单成功后由 TraceRecorder.markOrdered 改成 1
     private String replyText;
     private Integer modelMs;
     private Integer mapMs;

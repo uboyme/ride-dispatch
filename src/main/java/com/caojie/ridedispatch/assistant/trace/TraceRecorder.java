@@ -1,5 +1,6 @@
 package com.caojie.ridedispatch.assistant.trace;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.caojie.ridedispatch.assistant.AssistantReply;
 import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.entity.AssistantTrace;
@@ -42,6 +43,23 @@ public class TraceRecorder {
         } catch (Exception e) {
             log.warn("生成 trace 失败 passengerId={}", t.getPassengerId(), e);
         }
+    }
+
+    // 这张确认卡下单了，在出卡的那一句上打个标记，看板算转化率用。
+    // 不去订单表里数：线上已结束的订单 24 小时就删，一天前下的单会变成"没下单"。
+    // 和 record 用同一个单线程队列：出卡那一句一定先写完，这里才更新，不会找不到
+    public void markOrdered(long passengerId, String cardId) {
+        executor.execute(() -> {
+            try {
+                // 带上 passenger_id 才能走索引，card_id 上没有索引
+                mapper.update(null, new LambdaUpdateWrapper<AssistantTrace>()
+                        .set(AssistantTrace::getOrdered, true)
+                        .eq(AssistantTrace::getPassengerId, passengerId)
+                        .eq(AssistantTrace::getCardId, cardId));
+            } catch (Exception e) {
+                log.warn("标记已下单失败 passengerId={}", passengerId, e);
+            }
+        });
     }
 
     // 评测的一次调用：只测"听懂"，没有代码的决定和回复，outcome 留空。

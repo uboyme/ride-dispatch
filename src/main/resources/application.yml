@@ -146,3 +146,7 @@ assistant:
   # 名额满了最多等多久：短暂高峰排一下队，持续拥堵就快速失败。
   # 时间预算：等名额 2 秒 + 模型最坏 17 秒 + 高德最坏约 8 秒 ≈ 27 秒，在流式对话 30 秒以内
   llm-acquire-timeout: 2s
+  # qwen-plus 的原价，每百万 token 多少元；看板算花费用。加引号，按字符串读成 BigDecimal，不经过 double
+  price:
+    input-per-million: "0.8"
+    output-per-million: "2"
