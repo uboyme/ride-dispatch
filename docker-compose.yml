@@ -118,11 +118,14 @@ services:
       - app
     environment:
       # 直接访问容器网络里的 app:8080，不经过 Nginx；seconds 设成 10 年 = 一直跑
+      # realDrive：车真的开过来接人；spread 0.06：铺到中心周围约 6 公里，国贸、三里屯附近也有车
+      # 不会耗高德额度：模拟司机只读已经查好的路线，只有真人打开地图才会去查
       SIM_OPTS: >-
         -Xmx96m
         -Durl=http://app:8080
         -Ddrivers=50 -Dseconds=315360000 -Dwarmup=60 -Dramp=60
         -Dpassengers=1 -DorderIntervalMs=2000 -DtripSeconds=60
+        -DrealDrive=true -Dspread=0.06
     mem_limit: 192m
 
   prometheus:
