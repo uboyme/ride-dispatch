@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS assistant_trace (
   agent             JSON          NULL COMMENT 'ReAct 的过程：每一步查了什么、打回几次、调了几次模型、token；没走 ReAct 时为空',
   outcome           VARCHAR(16)   NULL COMMENT '代码的决定：CARD/NEED_CHOICE/ASK_FROM/ASK_TO/NOT_FOUND/NOT_SUPPORTED/DEPART_LATER/REPROMPT/ANSWERED/FALLBACK/CANCEL_CARD/NO_ORDER/ERROR；评测只测理解，为空',
   card_id           VARCHAR(36)   NULL COMMENT '这一轮生成的确认卡 id，等于订单的 request_id，用来串到订单',
+  ordered           TINYINT(1)    NOT NULL DEFAULT 0 COMMENT '这张确认卡后来下单了没有。单独存，因为线上已结束的订单 24 小时就删，去订单表里数会越数越少',
   reply_text        VARCHAR(500)  NULL COMMENT '回给乘客的话',
   model_ms          INT           NULL COMMENT '调模型耗时',
   map_ms            INT           NULL COMMENT '查高德耗时（一轮可能查起点、终点两次，累加）；没查为空',
