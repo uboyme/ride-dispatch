@@ -98,7 +98,10 @@ const legend = [{ key: 'available', label: '空车' }, { key: 'busy', label: '�
       </div>
     </section>
 
-    <button type="button" class="theme" @click="toggleTheme">{{ theme === 'night' ? '白天' : '夜景' }}</button>
+    <nav>
+      <button type="button" @click="toggleTheme">{{ theme === 'night' ? '白天' : '夜景' }}</button>
+      <a href="/stats">小派的成绩单</a>
+    </nav>
 
     <section class="card events">
       <h2>刚刚发生</h2>
@@ -162,7 +165,9 @@ dt { font-size: 14px; color: #51618a; }
 .trend { margin: 0 -8px; padding: 12px 14px 4px; border-radius: 18px; background: #e8f0fa; }
 .trend p { display: flex; justify-content: space-between; font-size: 14px; }
 
-.theme { position: absolute; z-index: 3; right: 24px; top: 24px; min-height: 42px; padding: 0 17px; border: 0; border-radius: 21px; background: #fff; font-size: 15px; box-shadow: 0 6px 24px #1d2b4f24; }
+nav { position: absolute; z-index: 3; right: 24px; top: 24px; display: flex; gap: 8px; }
+nav :is(button, a) { min-height: 42px; display: flex; align-items: center; padding: 0 17px; border: 0; border-radius: 21px; background: #fff; color: inherit; font-size: 15px; text-decoration: none; box-shadow: 0 6px 24px #1d2b4f24; }
+nav a:focus-visible { outline: 3px solid #1450b8; outline-offset: 2px; }
 
 .events { right: 24px; top: 80px; width: 330px; padding: 15px 22px 12px; }
 h2 { margin-bottom: 4px; font-size: 16px; font-weight: 650; }
@@ -203,7 +208,8 @@ time { font-size: 13px; color: #51618a; font-variant-numeric: tabular-nums; }
   dd { font-size: 24px; }
   dt { font-size: 12px; }
   .trend, h2 { display: none; }
-  .theme { right: 22px; top: 21px; min-height: 38px; background: #e8f0fa; box-shadow: none; z-index: 4; }
+  nav { right: 20px; top: 19px; z-index: 4; gap: 6px; }
+  nav :is(button, a) { min-height: 38px; padding: 0 13px; font-size: 14px; background: #e8f0fa; box-shadow: none; }
   .events { left: 12px; right: 12px; top: 140px; width: auto; padding: 5px 16px; border-radius: 18px; }
   li { height: 32px; font-size: 14px; }
   li:nth-child(n + 3) { display: none; }

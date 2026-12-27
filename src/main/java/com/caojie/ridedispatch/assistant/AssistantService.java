@@ -448,6 +448,8 @@ public class AssistantService {
                 BigDecimal.valueOf(card.to().lng()), BigDecimal.valueOf(card.to().lat()), card.to().name());
         RideOrder order = orderService.create(passengerId, req, card.fee(), cardId);
 
+        traceRecorder.markOrdered(passengerId, cardId);
+
         store.clearSession(passengerId);   // 行程开始，下一次对话从头来
         return order;
     }

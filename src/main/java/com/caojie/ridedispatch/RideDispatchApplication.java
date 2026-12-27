@@ -3,6 +3,7 @@ package com.caojie.ridedispatch;
 import com.caojie.ridedispatch.assistant.AssistantProperties;
 import com.caojie.ridedispatch.assistant.amap.AmapProperties;
 import com.caojie.ridedispatch.assistant.fare.FareProperties;
+import com.caojie.ridedispatch.assistant.stats.LlmPrice;
 import com.caojie.ridedispatch.auth.AuthProperties;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
 import org.mybatis.spring.annotation.MapperScan;
@@ -14,7 +15,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @MapperScan("com.caojie.ridedispatch.mapper")
 @SpringBootApplication
 @EnableScheduling
-@EnableConfigurationProperties({RideDispatchProperties.class, AmapProperties.class, FareProperties.class, AuthProperties.class, AssistantProperties.class})
+@EnableConfigurationProperties({RideDispatchProperties.class, AmapProperties.class, FareProperties.class, AuthProperties.class, AssistantProperties.class, LlmPrice.class})
 public class RideDispatchApplication {
 
 	public static void main(String[] args) {
