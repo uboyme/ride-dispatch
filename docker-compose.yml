@@ -78,14 +78,15 @@ services:
       AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
       # 管理员密码（D9 看对话回放用）；不设就不开放管理员登录
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # JVM 按容器内存上限的 75% 分配堆内存（512M × 75% ≈ 384M）；
+      # JVM 按容器内存上限的 50% 分配堆内存（640M × 50% = 320M），另一半留给堆外：类信息、编译后的代码、线程栈、网络缓冲。
+      # 原来是 512M 给 75%，堆外只剩 128M，v4 上线当晚整个容器占到 508M / 512M（推测是新依赖让堆外变大了，没有细查）；
       # 初始堆也设为同样大小，避免启动时堆太小导致频繁 GC（见 docs/BENCHMARK.md 优化 1）
       # ExitOnOutOfMemoryError：堆内存耗尽时直接退出，由 restart 策略拉起新进程。
       # 不加的话，OOM 只会杀死抛出它的那个线程（比如 Tomcat 接收连接的线程），进程还活着却不再接收请求，变成"僵尸"
-      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75 -XX:InitialRAMPercentage=75 -XX:+ExitOnOutOfMemoryError
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=50 -XX:InitialRAMPercentage=50 -XX:+ExitOnOutOfMemoryError
     ports:
       - "8080:8080"
-    mem_limit: 512m
+    mem_limit: 640m
 
   # 前端 + 反向代理：浏览器访问这里，/api/ 和 /ws/ 由 Nginx 转给 app（见 frontend/nginx.conf）
   web:
