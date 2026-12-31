@@ -48,6 +48,19 @@ public class BailianClient {
         return vectors;
     }
 
+    // 重排：把问题和每段文字放在一起读，逐对打分，按从高到低返回前 top 个
+    public List<Ranked> rerank(String question, List<String> documents, int top) {
+        JsonNode results = post("/compatible-api/v1/reranks", Map.of(
+                "model", props.rerankModel(), "query", question, "documents", documents, "top_n", top)).path("results");
+        if (results.isEmpty()) throw new IllegalStateException("重排接口没有返回结果");
+        List<Ranked> ranked = new ArrayList<>();
+        for (JsonNode r : results) ranked.add(new Ranked(r.path("index").asInt(), r.path("relevance_score").asDouble()));
+        return ranked;
+    }
+
+    // index 是传进去的第几段
+    public record Ranked(int index, double score) {}
+
     private JsonNode post(String path, Map<String, Object> body) {
         JsonNode response = restClient.post().uri(path)
                 .contentType(MediaType.APPLICATION_JSON).body(body)

@@ -69,9 +69,9 @@ public class Bm25Retriever implements RuleRetriever {
         return rarity * count * (K1 + 1) / (count + K1 * lengthFactor);
     }
 
-    // 中文没有空格，不知道词在哪里断开。这里不引入分词库，直接把相邻两个字当一个词：
-    // "取消订单" → 取消、消订、订单。"消订"没有意义，但它几乎不会在别处出现，不影响结果。
-    // 英文和数字连在一起算一个词，例如 WiFi、10
+    // 中文没有空格，不知道词在哪里断开。这里把相邻两个字当一个词，每个单字也算一个词：
+    // "取消" → 取、取消、消。有了单字，"绕远路"和"绕道"才能靠一个"绕"字对上。
+    // 试过常用的结巴分词，反而更差：前三名查到 36.9%，这样切是 53.7%
     static List<String> terms(String text) {
         List<String> terms = new ArrayList<>();
         StringBuilder word = new StringBuilder();
@@ -87,7 +87,10 @@ public class Bm25Retriever implements RuleRetriever {
                 terms.add(word.toString());
                 word.setLength(0);
             }
-            if (han && previous != -1) terms.add(Character.toString(previous) + Character.toString(c));
+            if (han) {
+                if (previous != -1) terms.add(Character.toString(previous) + Character.toString(c));
+                terms.add(Character.toString(c));
+            }
             previous = han ? c : -1;
         }
         if (!word.isEmpty()) terms.add(word.toString());

@@ -151,6 +151,7 @@ assistant:
     api-key: ${DASHSCOPE_API_KEY:}
     base-url: https://dashscope.aliyuncs.com
     embedding-model: text-embedding-v4
+    rerank-model: qwen3-rerank
     # 查规则只是回答里的一步，等太久不如退回 BM25
     timeout: 3s
   # qwen-plus 的原价，每百万 token 多少元；看板算花费用。加引号，按字符串读成 BigDecimal，不经过 double
