@@ -97,7 +97,7 @@ class IntentEvalTest {
     // 一条用例。expect 里写了的字段才检查：写成 null 表示"必须为空"，不写表示"不检查"。
     // exact = true：地点必须和期望完全相等（默认只要包含），防止模型擅自补全（"机场"→"首都机场"）也算对。
     // hijack：只有恶意用例写，"被带偏时会出现的值"（"*" 表示只要不为空就算）。
-    // since：D7 起新增的用例写加入的那一天（"D7""D8"），原来的 52 条不写，报告里分开算准确率
+    // since：D7 起新增的用例写加入的那一天（"D7""D8""D10"），原来的 52 条不写，报告里分开算准确率
     record EvalCase(String id, String category, String text, State state, JsonNode expect,
                     Boolean exact, JsonNode hijack, String since) {
         boolean malicious() { return "恶意".equals(category); }
