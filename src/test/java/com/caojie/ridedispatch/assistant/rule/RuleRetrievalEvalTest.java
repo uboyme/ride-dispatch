@@ -26,7 +26,7 @@ class RuleRetrievalEvalTest {
         RetrievalScore s = RetrievalScore.of(new Bm25Retriever(RuleCases.library("5.00")), RuleCases.load("rule-cases.json"));
         System.out.println(s.questions() + " 题\n" + HEAD + s.line("BM25"));
         // 不是目标，是底线：以后改切块或规则，不小心把检索改坏了，这里会先报警
-        assertThat(s.recallAt3()).isGreaterThan(0.45);
+        assertThat(s.recallAt3()).isGreaterThan(0.5);
     }
 
     // IDEA 运行配置的环境变量填 RUN_LIVE=true;DASHSCOPE_API_KEY=...，结果写到 target/rag-eval.md
@@ -37,7 +37,7 @@ class RuleRetrievalEvalTest {
         List<RetrievalScore.Case> cases = RuleCases.load("rule-cases.json");
         // 超时放宽：这里比的是准不准，不能因为网络抖一下就少一道题
         BailianClient client = new BailianClient(new RagProperties(System.getenv("DASHSCOPE_API_KEY"),
-                "https://dashscope.aliyuncs.com", "text-embedding-v4", Duration.ofSeconds(20)));
+                "https://dashscope.aliyuncs.com", "text-embedding-v4", "qwen3-rerank", Duration.ofSeconds(20)));
 
         List<float[]> vectors = client.embed(chunks.stream().map(RuleChunk::withTitle).toList());
         Function<String, float[]> embed = q -> client.embed(List.of(q)).getFirst();
@@ -48,10 +48,14 @@ class RuleRetrievalEvalTest {
         Map<String, RuleRetriever> ways = new LinkedHashMap<>();
         ways.put("BM25", bm25);
         ways.put("向量", vector);
-        ways.put("BM25 + 向量", new RrfRetriever(bm25, vector));
-        // 平台规则和法规各找各的，再合起来：只用向量时，法规题的前三名常被平台规则占满
-        ways.put("向量，两个库分开找", new RrfRetriever(
-                only(chunks, vectors, embed, true), only(chunks, vectors, embed, false)));
+        // BM25 加了单字以后变强了，融合再测一次才公平
+        RuleRetriever both = new RrfRetriever(bm25, vector);
+        ways.put("BM25 + 向量", both);
+        // 重排只在候选里挑，候选怎么来也有影响，三种都试
+        RuleRetriever apart = new RrfRetriever(only(chunks, vectors, embed, true), only(chunks, vectors, embed, false));
+        ways.put("向量 → 重排", new RerankRetriever(vector, client));
+        ways.put("BM25 + 向量 → 重排", new RerankRetriever(both, client));
+        ways.put("向量，两个库分开找 → 重排", new RerankRetriever(apart, client));
 
         StringBuilder table = new StringBuilder(HEAD);
         StringBuilder detail = new StringBuilder();

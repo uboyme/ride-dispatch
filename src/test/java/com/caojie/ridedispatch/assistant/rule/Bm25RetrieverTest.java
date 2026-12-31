@@ -20,9 +20,9 @@ class Bm25RetrieverTest {
     }
 
     @Test
-    void differentWordsForTheSameThingFindNothing() {
-        // BM25 只认字面：猫就是宠物，它不知道。这正是后面要加向量检索的原因
-        assertThat(retriever.search("我家猫能上车不", 3)).isEmpty();
+    void doesNotKnowThatCatsArePets() {
+        // BM25 只认字面：猫就是宠物，它不知道，反而因为一个"不"字找到了发票。这正是要加向量检索的原因
+        assertThat(retriever.search("我家猫行不行", 3)).extracting(h -> h.chunk().section()).containsExactly("发票");
     }
 
     @Test
@@ -33,10 +33,10 @@ class Bm25RetrieverTest {
     }
 
     @Test
-    void splitsChineseIntoPairs() {
-        assertThat(Bm25Retriever.terms("取消订单，WiFi 要10元"))
-                .containsExactly("取消", "消订", "订单", "wifi", "10");
-        // 标点两边不连成一个词
-        assertThat(Bm25Retriever.terms("好的，司机")).containsExactly("好的", "司机");
+    void splitsChineseIntoPairsAndSingleCharacters() {
+        assertThat(Bm25Retriever.terms("取消，WiFi 要10元"))
+                .containsExactly("取", "取消", "消", "wifi", "要", "10", "元");
+        // 标点两边不连成一个词，没有"的司"
+        assertThat(Bm25Retriever.terms("好的，司机")).containsExactly("好", "好的", "的", "司", "司机", "机");
     }
 }
