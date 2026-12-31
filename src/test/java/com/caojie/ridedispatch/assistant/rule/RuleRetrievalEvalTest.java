@@ -11,6 +11,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,11 +39,19 @@ class RuleRetrievalEvalTest {
         BailianClient client = new BailianClient(new RagProperties(System.getenv("DASHSCOPE_API_KEY"),
                 "https://dashscope.aliyuncs.com", "text-embedding-v4", Duration.ofSeconds(20)));
 
+        List<float[]> vectors = client.embed(chunks.stream().map(RuleChunk::withTitle).toList());
+        Function<String, float[]> embed = q -> client.embed(List.of(q)).getFirst();
+
+        RuleRetriever bm25 = new Bm25Retriever(chunks);
+        RuleRetriever vector = new VectorRetriever(chunks, vectors, embed);
+
         Map<String, RuleRetriever> ways = new LinkedHashMap<>();
-        ways.put("BM25", new Bm25Retriever(chunks));
-        ways.put("向量", new VectorRetriever(chunks,
-                client.embed(chunks.stream().map(RuleChunk::withTitle).toList()),
-                q -> client.embed(List.of(q)).getFirst()));
+        ways.put("BM25", bm25);
+        ways.put("向量", vector);
+        ways.put("BM25 + 向量", new RrfRetriever(bm25, vector));
+        // 平台规则和法规各找各的，再合起来：只用向量时，法规题的前三名常被平台规则占满
+        ways.put("向量，两个库分开找", new RrfRetriever(
+                only(chunks, vectors, embed, true), only(chunks, vectors, embed, false)));
 
         StringBuilder table = new StringBuilder(HEAD);
         StringBuilder detail = new StringBuilder();
@@ -55,6 +65,14 @@ class RuleRetrievalEvalTest {
         });
         System.out.println(table);
         Files.writeString(Path.of("target", "rag-eval.md"), table.toString() + detail, StandardCharsets.UTF_8);
+    }
+
+    // 只在平台规则里找，或者只在法规里找
+    private static RuleRetriever only(List<RuleChunk> chunks, List<float[]> vectors,
+                                      Function<String, float[]> embed, boolean platform) {
+        List<Integer> kept = IntStream.range(0, chunks.size())
+                .filter(i -> chunks.get(i).source().equals(RuleChunk.PLATFORM) == platform).boxed().toList();
+        return new VectorRetriever(kept.stream().map(chunks::get).toList(), kept.stream().map(vectors::get).toList(), embed);
     }
 
     private static List<String> rounded(List<Double> scores) {
