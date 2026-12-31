@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+// 只用在对比实验里：测过两种用法都不如单用向量，没有上线，所以放在测试目录。
 // 把几种检索的结果合成一份（RRF，倒数排名融合）。只看名次不看分数：
 // BM25 的分数能到四十几，向量相似度最多是 1，直接相加等于只听 BM25 的
 public class RrfRetriever implements RuleRetriever {

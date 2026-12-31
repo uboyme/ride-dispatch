@@ -1614,6 +1614,7 @@ docker compose down               # 停止（数据保留）；加 -v 会连数�
 | 2026-12-25 | 新建 `passenger`：用自增主键分配游客 id | 新表，直接执行 `sql/schema.sql` 里 `CREATE TABLE IF NOT EXISTS passenger` 那一段 |
 | 2026-12-26 | `assistant_trace` 新增 ReAct 的过程（v4 D8 ③） | `ALTER TABLE assistant_trace ADD COLUMN agent JSON NULL AFTER model_output;`（服务器上还没建过这张表，直接用新的建表语句，不用跑这句） |
 | 2026-12-27 | `assistant_trace` 新增是否下单（v4 D9 ④） | `ALTER TABLE assistant_trace ADD COLUMN ordered TINYINT(1) NOT NULL DEFAULT 0 AFTER card_id;`（服务器同上，不用跑） |
+| 2026-12-31 | 新建 `rule_vector`，存规则的向量（v4 D10） | 把 `sql/schema.sql` 整个再跑一遍即可（都是 `IF NOT EXISTS`）。**服务器部署 RAG 时要跑** |
 
 2026-12-07 的变更。执行前先检查有没有乘客已经有多个进行中的订单，有的话建索引会失败，要先取消多余的订单：
 
