@@ -22,7 +22,7 @@ class RuleLibraryTest {
 
     @Test
     void noPlaceholderIsLeft() throws IOException {
-        assertThat(RuleCases.library("5.00").chunks()).hasSizeGreaterThan(50)
+        assertThat(RuleCases.library("5.00").chunks()).hasSizeGreaterThan(400)
                 .noneMatch(c -> c.withTitle().contains("{{"));
     }
 
@@ -31,13 +31,23 @@ class RuleLibraryTest {
     void everyExpectedChunkExists() throws IOException {
         Set<String> ids = RuleCases.library("5.00").chunks().stream().map(RuleChunk::id).collect(Collectors.toSet());
         List<RetrievalScore.Case> cases = RuleCases.load("rule-cases.json");
-        assertThat(cases).hasSizeGreaterThan(50).allSatisfy(c -> assertThat(ids).containsAll(c.expect()));
+        assertThat(cases).hasSizeGreaterThan(100).allSatisfy(c -> c.expect().forEach(need ->
+                assertThat(ids).containsAll(List.of(need.split("\\|")))));
     }
 
     @Test
     void splitsByHeadingEvenWithWindowsLineEndings() {
         assertThat(RuleLibrary.split("# 取消\r\n\r\n## 接单前\r\n不收费。\r\n\r\n## 接单后\r\n第一行\r\n第二行\r\n"))
-                .containsExactly(new RuleChunk("取消", "接单前", "不收费。"), new RuleChunk("取消", "接单后", "第一行\n第二行"));
+                .containsExactly(new RuleChunk("取消", "接单前", "不收费。", "平台规则"),
+                        new RuleChunk("取消", "接单后", "第一行\n第二行", "平台规则"));
+    }
+
+    @Test
+    void lawsCarryTheirVersion() throws IOException {
+        RuleChunk article = RuleCases.library("5.00").chunks().stream()
+                .filter(c -> c.id().equals("网约车管理办法/第二十五条（网约车经营行为）")).findFirst().orElseThrow();
+        assertThat(article.text()).contains("故意绕道行驶");
+        assertThat(article.source()).contains("2022年11月30日修正");
     }
 
     @Test

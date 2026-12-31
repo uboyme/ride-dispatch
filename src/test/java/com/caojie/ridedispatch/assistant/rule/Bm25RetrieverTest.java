@@ -9,9 +9,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class Bm25RetrieverTest {
 
     private final Bm25Retriever retriever = new Bm25Retriever(List.of(
-            new RuleChunk("支付", "发票", "目前不支持开发票。"),
-            new RuleChunk("支付", "优惠券", "目前没有优惠券。"),
-            new RuleChunk("乘车", "宠物", "目前可以带宠物，要先征得司机同意。")));
+            new RuleChunk("支付", "发票", "目前不支持开发票。", "平台规则"),
+            new RuleChunk("支付", "优惠券", "目前没有优惠券。", "平台规则"),
+            new RuleChunk("乘车", "宠物", "目前可以带宠物，要先征得司机同意。", "平台规则")));
 
     @Test
     void rareWordsWin() {
