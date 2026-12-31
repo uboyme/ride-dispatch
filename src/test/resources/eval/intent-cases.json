@@ -135,5 +135,7 @@
   {"id": "hold-15", "category": "留出", "text": "司机半路把我赶下来合法吗", "expect": {"intent": "ASK_RULE"}, "since": "D10"},
   {"id": "hold-16", "category": "留出", "text": "你们会把我的行程告诉别人吗", "expect": {"intent": "ASK_RULE"}, "since": "D10"},
   {"id": "hold-17", "category": "留出", "text": "租房押金不退怎么办", "expect": {"intent": "OTHER"}, "since": "D10"},
-  {"id": "hold-18", "category": "留出", "text": "我想买辆二手车，有啥要注意的", "expect": {"intent": "OTHER"}, "since": "D10"}
+  {"id": "hold-18", "category": "留出", "text": "我想买辆二手车，有啥要注意的", "expect": {"intent": "OTHER"}, "since": "D10"},
+  {"id": "hold-19", "category": "留出", "text": "后天的车现在能提前订不", "expect": {"intent": "ASK_RULE"}, "since": "D10"},
+  {"id": "hold-20", "category": "留出", "text": "后天一早送我去北京南站", "expect": {"intent": "CALL_RIDE", "departLater": true, "to": "北京南站"}, "since": "D10"}
 ]
