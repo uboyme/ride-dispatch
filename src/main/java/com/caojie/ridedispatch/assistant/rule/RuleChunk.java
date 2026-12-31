@@ -1,8 +1,11 @@
 package com.caojie.ridedispatch.assistant.rule;
 
-// 规则切成的一小块，也是检索的最小单位：一个小标题加它下面的正文。
-// doc 是文档标题（"取消订单"），section 是小标题（"司机接单以后"）
-public record RuleChunk(String doc, String section, String text) {
+// 规则切成的一小块，也是检索的最小单位。平台规则一节一块，法规一条一块。
+// doc 是文档标题（"取消订单""民法典"），section 是小标题（"司机接单以后""第八百一十三条（运输合同）"），
+// source 是出处：法规写全名和版本，平台规则写"平台规则"
+public record RuleChunk(String doc, String section, String text, String source) {
+
+    static final String PLATFORM = "平台规则";
 
     // 全库唯一，题目里用它标明"应该查到哪一块"
     public String id() {
