@@ -228,7 +228,7 @@ public class AssistantService {
             return Step.next(s);
         }
         progress.stage("正在帮你查……");
-        AssistantReply reply = askAgent(passengerId, text, trace);
+        AssistantReply reply = askAgent(passengerId, intent, text, trace);
         return reply != null ? Step.reply(s, reply, TraceOutcome.ANSWERED)
                 : Step.reply(s, fallback.get(), TraceOutcome.FALLBACK);
     }
@@ -246,10 +246,12 @@ public class AssistantService {
     }
 
     // 没答出来就返回 null，不抛异常：话已经听懂了，答案也备好了，不该让乘客看到"助手有点忙"
-    private AssistantReply askAgent(long passengerId, String text, TurnTrace trace) {
+    private AssistantReply askAgent(long passengerId, RideIntent intent, String text, TurnTrace trace)  {
         try {
             long left = ReActAgent.TIME_BUDGET_MS - TurnTrace.msSince(trace.getStartNanos());
-            ReActAgent.Answer a = reActAgent.answer(passengerId, text, left);
+            String ruleQuestion = !intent.has(Intent.ASK_RULE) ? null
+                    : intent.ruleQuestion() == null ? text : intent.ruleQuestion();
+            ReActAgent.Answer a = reActAgent.answer(passengerId, text, ruleQuestion, left);
             trace.agent(a);
             if (a.degraded()) return null;
             // 它查过进度，就把进度数据也带上，前端能画进度卡

@@ -18,7 +18,8 @@ public class AgentTools {
 
     // 结果里写明是谁的单：不写的话，乘客问"我妈那辆车到哪了"，模型会把他自己的单说成他妈妈的
     static final String OWNER = "【提问的乘客本人的单，不是别人的】";
-    static final String NO_ORDER = "乘客现在没有进行中的订单。";
+    static final String NO_ORDER = "乘客现在没有进行中的订单。"
+            + "他要是问这一单，就告诉他没有订单；要是问一般情况，按规则回答，不要拿没有订单当答案。";
     // 明确告诉模型"没有"，不返回空：空结果容易让它自己编一条规则
     static final String NO_RULE = "没有找到相关规则。请如实告诉乘客你不清楚，不要自己编。";
 

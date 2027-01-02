@@ -6,6 +6,7 @@ import com.caojie.ridedispatch.assistant.rule.RuleBook;
 import com.caojie.ridedispatch.assistant.rule.RulePassage;
 import com.caojie.ridedispatch.assistant.trip.TripQuery;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
+import tools.jackson.databind.json.JsonMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 // 受限的 ReAct：模型自己决定查什么，看到结果再决定下一步，直到能回答。
@@ -38,7 +40,8 @@ public class ReActAgent {
     // v3：系统提示词没动。工具说明和结果写明是谁的单、取消费说清楚什么时候开始收；数字核对只拦"没查就说"
     // v4：规则库加了国家法规。工具说明写上法规，一句问几件事要分开查；法规只说条文，不替乘客断责任
     // v5：加规则 7，用到哪条规则就标上编号，页面据此列出原文
-    static final String PROMPT_VERSION = "react-v5";
+    // v6：评测发现 104 题里有 24 题模型没查就答。问规则的，改成代码先查一次，把结果放进对话
+    static final String PROMPT_VERSION = "react-v6";
     // 最多查 3 轮，第 4 次调用必须给出回答，还想查就降级
     static final int MAX_MODEL_CALLS = 4;
     // 模型一轮可以同时要好几个工具，光限轮数不够，总次数也要限
@@ -72,6 +75,7 @@ public class ReActAgent {
            没用到的不要标。查到的规则里没有写到乘客问的事，就直说规则里没有写，不要标编号。
         """;
 
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ChatModel chatModel;
     private final LlmGate llmGate;
     private final TripQuery tripQuery;
@@ -97,12 +101,13 @@ public class ReActAgent {
     }
 
     // budgetMs：还剩多少时间。前面听懂那句话已经用掉一部分，要扣掉；扣完就一次都不调，直接降级
-    public Answer answer(long passengerId, String question, long budgetMs) {
-        return answer(passengerId, question, budgetMs, true);
+    // ruleQuestion：话里问规则的那部分，没问规则就是 null
+    public Answer answer(long passengerId, String question, String ruleQuestion, long budgetMs) {
+        return answer(passengerId, question, ruleQuestion, budgetMs, true);
     }
 
     // checkNumbers 只有对比实验才会关掉，用来测出不核对时模型会编多少
-    Answer answer(long passengerId, String question, long budgetMs, boolean checkNumbers) {
+    Answer answer(long passengerId, String question, String ruleQuestion, long budgetMs, boolean checkNumbers)  {
         long t0 = System.nanoTime();
         // 工具每次请求新建一份，乘客 id 来自 token，在这里就定死
         AgentTools agentTools = new AgentTools(passengerId, tripQuery, ruleBook, props);
@@ -120,6 +125,16 @@ public class ReActAgent {
         Set<String> asked = new HashSet<>();   // 已经查过的"工具 + 参数"
         int modelCalls = 0, rejected = 0, in = 0, out = 0;
         String text = null;                    // 一直为空就是没答出来，最后降级
+
+
+        // 已经知道他在问规则，就由代码先查一次，不指望模型记得查。写成模型自己查过的样子，它会接着往下答，
+        // 不够还可以再查。用乘客的原话查：检索就是拿原话评测的，模型改写有时反而改偏
+        if (ruleQuestion != null && budgetMs > 0) {
+            String args = JSON.writeValueAsString(Map.of("question", ruleQuestion));
+            lookUp(AssistantMessage.builder().content("").toolCalls(List.of(
+                            new AssistantMessage.ToolCall("first", "function", "search_rules", args))).build(),
+                    tools, asked, steps, messages);
+        }
 
         while (modelCalls < MAX_MODEL_CALLS && msSince(t0) < budgetMs) {
             // 每一轮都过闸门：查 3 轮就占 4 次每日名额，成本如实计算
@@ -143,14 +158,8 @@ public class ReActAgent {
                 continue;                      // 打回也占一次模型调用，所以不会没完没了
             }
             // 模型只是"说"它想查什么，真正执行的是这里的代码
-            List<ToolResponseMessage.ToolResponse> results = new ArrayList<>();
-            for (AssistantMessage.ToolCall call : reply.getToolCalls()) {
-                String result = run(call, tools, asked, steps.size());
-                steps.add(call.name() + call.arguments() + " → " + result);
-                results.add(new ToolResponseMessage.ToolResponse(call.id(), call.name(), result));
-            }
-            messages.add(reply);
-            messages.add(ToolResponseMessage.builder().responses(results).build());
+            lookUp(reply, tools, asked, steps, messages);
+
         }
 
         boolean degraded = text == null || text.isBlank();
@@ -159,6 +168,19 @@ public class ReActAgent {
         if (cited.unknown() > 0) log.warn("回答引用了没查到的编号，已去掉 passengerId={} 回答={}", passengerId, text);
         return new Answer(cited.text(), degraded, rejected, steps, modelCalls, msSince(t0), in, out, cited.sources());
     }
+
+        // 模型只是"说"它想查什么，真正执行的是这里的代码。查了什么、查到什么，都放回对话里
+        private void lookUp(AssistantMessage wanted, List<ToolCallback> tools, Set<String> asked,
+                List<String> steps, List<Message> messages) {
+            List<ToolResponseMessage.ToolResponse> results = new ArrayList<>();
+            for (AssistantMessage.ToolCall call : wanted.getToolCalls()) {
+                String result = run(call, tools, asked, steps.size());
+                steps.add(call.name() + call.arguments() + " → " + result);
+                results.add(new ToolResponseMessage.ToolResponse(call.id(), call.name(), result));
+            }
+            messages.add(wanted);
+            messages.add(ToolResponseMessage.builder().responses(results).build());
+        }
 
     // 一次都没查，却说出了数字：一定是编的（试跑时它没调工具就说"取消要收3元"，实际免费）。
     // 查过之后的数字不管：试过要求每个数字都能在工具结果里找到，拦下来的全是它算对的（29.1 元、每公里 3.45 元）
