@@ -16,6 +16,7 @@ import com.caojie.ridedispatch.assistant.place.Resolution.NotFound;
 import com.caojie.ridedispatch.assistant.place.Resolution.Resolved;
 import com.caojie.ridedispatch.assistant.place.SelfLocation;
 import com.caojie.ridedispatch.assistant.rule.RuleBook;
+import com.caojie.ridedispatch.assistant.rule.RulePassage;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.ConfirmCard;
 import com.caojie.ridedispatch.assistant.session.Session;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 // 对话的总流程，按后果分两条路：
 // 叫车、取消有后果，走固定流程：模型只负责"听懂一句话"，查地点、估价、出卡的顺序全部由这里的代码决定。
@@ -183,10 +185,9 @@ public class AssistantService {
     }
 
     // ---------- 问的：只读，按乘客问的先后逐个回答 ----------
-
-    // 没有要回答的问题时返回 null
     private AssistantReply answers(long passengerId, RideIntent intent, String text) {
         List<String> lines = new ArrayList<>();
+        List<RulePassage> sources = new ArrayList<>();
         TripProgress trip = null;
         for (Intent i : intent.intents()) {
             switch (i) {
@@ -196,38 +197,42 @@ public class AssistantService {
                 }
                 case ASK_CANCEL_FEE -> {
                     // 同时要取消的话，取消卡上已经写了费用，不重复说
-                    if (!intent.has(Intent.CANCEL)) lines.add(cancelFee(passengerId));
+                    if (!intent.has(Intent.CANCEL)) lines.add(cancelFee(passengerId, sources));
                 }
-                case ASK_RULE -> lines.add(rule(intent.ruleQuestion() == null ? text : intent.ruleQuestion()));
+                case ASK_RULE -> lines.add(rule(intent.ruleQuestion() == null ? text : intent.ruleQuestion(), sources));
                 case CALL_RIDE, CANCEL, OTHER -> { }   // 不是问题
             }
         }
-        return lines.isEmpty() ? null
-                : new AssistantReply(String.join("\n", lines), List.of(), null, trip, null);
+        return lines.isEmpty() ? null : AssistantReply.answer(String.join("\n", lines), trip, sources);
     }
 
     // 只问不办：交给 ReAct。会话不变（叫车叫到一半问一句，回来接着叫）
     private Step answerOnly(long passengerId, Session s, RideIntent intent, String text,
                             ChatProgress progress, TurnTrace trace) {
-        // 先把固定流程的答案备好，只多花几毫秒查库；ReAct 没答出来就用它
-        AssistantReply fallback = answers(passengerId, intent, text);
-        if (fallback == null) {
+        // ReAct 没答出来时用固定流程的答案。用到才算：查一次规则要 400 毫秒、调两次百炼，
+        // 每次都先备好的话，大多数时候是白等、白花钱
+        Supplier<AssistantReply> fallback = () -> answers(passengerId, intent, text);
+        boolean asksSomething = intent.has(Intent.ASK_PROGRESS) || intent.has(Intent.ASK_CANCEL_FEE)
+                || intent.has(Intent.ASK_RULE);
+        if (!asksSomething) {
             if (s.choosingFor() != null) return repromptChoices(s);
             Optional<TripProgress> trip = tripQuery.progress(passengerId);
             if (trip.isEmpty()) return offTopic(s);
             // 模型说和叫车无关，但乘客手上有单：多半还是在说这一单（"车是什么颜色的，我下楼找找"），
             // 别一句话打发，继续往下查；查不出来就把这一单的情况告诉他
-            fallback = AssistantReply.progress("我只能帮忙叫车相关的事。你这一单：" + TripReplies.progress(trip.get()), trip.get());
-        } else if (s.cardId() != null && fallback.progress() == null
-                && intent.intents().equals(List.of(Intent.ASK_PROGRESS))) {
+            fallback = () -> AssistantReply.progress(
+                    "我只能帮忙叫车相关的事。你这一单：" + TripReplies.progress(trip.get()), trip.get());
+        } else if (s.cardId() != null && intent.intents().equals(List.of(Intent.ASK_PROGRESS))
+                && tripQuery.progress(passengerId).isEmpty()) {
             // 卡出了、还没下单，这时问"现在有车了吗"，问的只能是这一趟：重新算附近司机，出一张新卡
             return Step.next(s);
         }
         progress.stage("正在帮你查……");
         AssistantReply reply = askAgent(passengerId, text, trace);
         return reply != null ? Step.reply(s, reply, TraceOutcome.ANSWERED)
-                : Step.reply(s, fallback, TraceOutcome.FALLBACK);
+                : Step.reply(s, fallback.get(), TraceOutcome.FALLBACK);
     }
+
 
     // 没有订单，话又和叫车对不上：看他叫车进行到哪一步，接着那一步说，别让他觉得前面白说了
     private static Step offTopic(Session s) {
@@ -249,7 +254,7 @@ public class AssistantService {
             if (a.degraded()) return null;
             // 它查过进度，就把进度数据也带上，前端能画进度卡
             TripProgress trip = a.used("get_trip_progress") ? tripQuery.progress(passengerId).orElse(null) : null;
-            return new AssistantReply(a.text(), List.of(), null, trip, null);
+            return AssistantReply.answer(a.text(), trip, a.sources());
         } catch (RuntimeException e) {
             // 繁忙、熔断、名额用完，或者代码有 bug：都退回备好的答案，原因留在日志里
             log.warn("ReAct 出错，退回固定流程的答案 passengerId={}", passengerId, e);
@@ -257,17 +262,20 @@ public class AssistantService {
         }
     }
 
-    // 有订单就报这一单现在的价；没有订单，问的只能是规则
-    private String cancelFee(long passengerId) {
+    private String cancelFee(long passengerId, List<RulePassage> sources) {
         return tripQuery.cancelQuote(passengerId)
                 .map(q -> TripReplies.cancelFee(q, properties))
-                .orElseGet(() -> rule("取消订单怎么收费"));
+                .orElseGet(() -> rule("取消订单怎么收费", sources));
     }
 
-    // 直接给规则原文，不让模型转述：转述可能把数字说错
-    private String rule(String question) {
-        List<String> found = ruleBook.search(question);
-        return found.isEmpty() ? "这条规则我没有查到，不敢乱说。" : String.join("\n", found);
+    // 直接给规则原文，不让模型转述：转述可能把数字说错。
+    // 只给最相关的一条：三条全给，一屏都是字，乘客反而找不到答案
+    private String rule(String question, List<RulePassage> sources) {
+        List<RulePassage> found = ruleBook.search(question);
+        if (found.isEmpty()) return "这条规则我没有查到，不敢乱说。";
+        RulePassage best = found.getFirst();
+        if (!sources.contains(best)) sources.add(best);
+        return best.text();
     }
 
     // ---------- 办的：取消、叫车 ----------

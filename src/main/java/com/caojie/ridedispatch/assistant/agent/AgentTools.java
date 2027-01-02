@@ -1,12 +1,14 @@
 package com.caojie.ridedispatch.assistant.agent;
 
 import com.caojie.ridedispatch.assistant.rule.RuleBook;
+import com.caojie.ridedispatch.assistant.rule.RulePassage;
 import com.caojie.ridedispatch.assistant.trip.TripQuery;
 import com.caojie.ridedispatch.assistant.trip.TripReplies;
 import com.caojie.ridedispatch.config.RideDispatchProperties;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
+import java.util.ArrayList;
 import java.util.List;
 
 // 给模型用的工具，全部只读。下单、取消、改价永远不加进来：有后果的操作必须乘客自己点。
@@ -24,6 +26,8 @@ public class AgentTools {
     private final TripQuery tripQuery;
     private final RuleBook ruleBook;
     private final RideDispatchProperties props;
+    // 这一轮查到的规则，按查到的先后编号。回答里的 [1] 就是第一条
+    private final List<RulePassage> found = new ArrayList<>();
 
     public AgentTools(long passengerId, TripQuery tripQuery, RuleBook ruleBook, RideDispatchProperties props) {
         this.passengerId = passengerId;
@@ -52,7 +56,20 @@ public class AgentTools {
                     + "一次只查一件事，乘客问了几件就分几次查。问当前这一单现在取消收多少钱，用 get_cancel_fee")
     public String searchRules(@ToolParam(description = "要查的一件事，写成一句完整的问题，不要改变乘客的意思")
                               String question) {
-        List<String> found = ruleBook.search(question);
-        return found.isEmpty() ? NO_RULE : String.join("\n", found);
+        List<RulePassage> passages = ruleBook.search(question);
+        if (passages.isEmpty()) return NO_RULE;
+        StringBuilder sb = new StringBuilder();
+        for (RulePassage p : passages) {
+            // 分几次查，可能查到同一条：沿用原来的编号，不然同一条会有两个编号
+            if (!found.contains(p)) found.add(p);
+            sb.append('[').append(found.indexOf(p) + 1).append("]【").append(p.title()).append("】\n")
+                    .append(p.text()).append('\n');
+        }
+        return sb.toString().strip();
+    }
+
+    // 不加 @Tool，模型看不到：给代码核对编号用
+    List<RulePassage> found() {
+        return List.copyOf(found);
     }
 }

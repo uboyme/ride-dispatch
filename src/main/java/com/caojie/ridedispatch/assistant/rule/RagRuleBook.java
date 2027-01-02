@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 // 查规则：向量捞 20 块，重排选 3 块。用不了的时候退回 BM25，准确率低一些，但总比答不上来好
 @Slf4j
@@ -75,7 +76,7 @@ public class RagRuleBook implements RuleBook {
     }
 
     @Override
-    public List<String> search(String question) {
+    public List<RulePassage> search(String question) {
         if (question == null || question.isBlank()) return List.of();
         return passages(find(question));
     }
@@ -96,19 +97,17 @@ public class RagRuleBook implements RuleBook {
     // 找的时候用小块，才找得准；给出去的时候，平台规则给整篇，因为答案常分在几节里：
     // "取消怎么收费"要看"接单以后"和"到达以后"两节。一篇平均才一百来字，多给一点没负担。
     // 法规只给查到的那一条，一部法有几万字，不能整部给
-    private List<String> passages(List<RuleRetriever.Hit> hits) {
-        Set<String> passages = new LinkedHashSet<>();     // 两块来自同一篇时，只给一次
+    private List<RulePassage> passages(List<RuleRetriever.Hit> hits) {
+        Set<RulePassage> passages = new LinkedHashSet<>();     // 两块来自同一篇时，只给一次
         for (RuleRetriever.Hit hit : hits) {
             RuleChunk chunk = hit.chunk();
             if (!chunk.source().equals(RuleChunk.PLATFORM)) {
-                passages.add("【" + chunk.doc() + " " + chunk.section() + "】" + chunk.text());
+                passages.add(new RulePassage(chunk.doc() + " " + chunk.section(), chunk.text(), chunk.source()));
                 continue;
             }
-            StringBuilder doc = new StringBuilder("【" + chunk.doc() + "】");
-            for (RuleChunk c : library.chunks()) {
-                if (c.doc().equals(chunk.doc())) doc.append('\n').append(c.section()).append("：").append(c.text());
-            }
-            passages.add(doc.toString());
+            String doc = library.chunks().stream().filter(c -> c.doc().equals(chunk.doc()))
+                    .map(c -> c.section() + "：" + c.text()).collect(Collectors.joining("\n"));
+            passages.add(new RulePassage(chunk.doc(), doc, chunk.source()));
         }
         return List.copyOf(passages);
     }
