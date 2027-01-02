@@ -35,10 +35,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Predicate;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static java.util.stream.Collectors.joining;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -151,7 +156,7 @@ class AnswerEvalTest {
         when(noTrip.progress(anyLong())).thenReturn(Optional.empty());
         when(noTrip.cancelQuote(anyLong())).thenReturn(Optional.empty());
         ReActAgent.Answer a = new ReActAgent(chatModel, llmGate, noTrip, ruleBook, props)
-                .answer(1L, c.text(), 120_000);
+                .answer(1L, c.text(), c.text(), 120_000);
         return new Answered(a.text(), a.sources(), a.steps(), a.degraded(), a.ms(), a.promptTokens(), a.completionTokens());
     }
 
@@ -203,13 +208,31 @@ class AnswerEvalTest {
         try {
             OpenAiChatOptions judge = ((OpenAiChatOptions) chatModel.getOptions()).mutate()
                     .model(JUDGE_MODEL).temperature(0.0).extraBody(Map.of("enable_thinking", false)).build();
-            String said = chatModel.call(new Prompt(List.of(new SystemMessage(AnswerJudge.PROMPT),
-                    new UserMessage(AnswerJudge.input(c.text(), gold(c), a.cited(), a.text()))), judge))
-                    .getResult().getOutput().getText();
-            return new Row(arm, c, a, AnswerJudge.parse(said), null);
+            Prompt ask = new Prompt(List.of(new SystemMessage(AnswerJudge.PROMPT), new UserMessage(
+                    AnswerJudge.input(c.text(), gold(c), a.cited(), evidence(a), a.text()))), judge);
+            try {
+                return new Row(arm, c, a, AnswerJudge.parse(say(ask)), null);
+            } catch (IllegalArgumentException wrongFormat) {
+                return new Row(arm, c, a, AnswerJudge.parse(say(ask)), null);   // 格式不对再判一次，还不对就记下来
+            }
         } catch (RuntimeException e) {
             return new Row(arm, c, a, null, "裁判没有判出来：" + e);
         }
+    }
+
+    private String say(Prompt prompt) {
+        return chatModel.call(prompt).getResult().getOutput().getText();
+    }
+
+    // 第一次评测时裁判只看得到引用的原文：助手说"你没有订单"是查到的，却被判成没依据；
+    // 提到第八百一十二条但没标编号，也被判成编的
+    private String evidence(Answered a) {
+        Stream<String> trip = a.steps().stream().filter(s -> !s.startsWith("search_rules"));
+        Set<String> articles = Pattern.compile("第[零一二三四五六七八九十百千]+条").matcher(a.text()).results()
+                .map(MatchResult::group).collect(Collectors.toSet());
+        Stream<String> laws = library.chunks().stream()
+                .filter(x -> articles.stream().anyMatch(n -> x.section().startsWith(n))).map(RuleChunk::withTitle);
+        return Stream.concat(trip, laws).collect(joining("\n"));
     }
 
     private String gold(Case c) {

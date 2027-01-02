@@ -67,7 +67,7 @@ class AssistantServiceTripTest {
     }
 
     private void agentAnswers(String text, boolean degraded, String... steps) {
-        when(reActAgent.answer(anyLong(), anyString(), anyLong()))
+        when(reActAgent.answer(anyLong(), anyString(), any(), anyLong()))
                 .thenReturn(new ReActAgent.Answer(text, degraded, 0, List.of(steps), 2, 100, 10, 5, List.of()));
     }
 
@@ -180,12 +180,13 @@ class AssistantServiceTripTest {
 
     @Test
     void sourcesFromTheAgentReachThePassenger() {
-        when(reActAgent.answer(anyLong(), anyString(), anyLong())).thenReturn(new ReActAgent.Answer(
+        when(reActAgent.answer(anyLong(), anyString(), any(), anyLong())).thenReturn(new ReActAgent.Answer(
                 "可以带猫。", false, 0, List.of(), 2, 100, 10, 5, List.of(rule("行李和宠物", "原文"))));
 
         AssistantReply reply = say(multi(null, "能带猫吗", Intent.ASK_RULE), "能带猫吗", Session.empty());
 
         assertThat(reply.sources()).extracting(RulePassage::title).containsExactly("行李和宠物");
+        verify(reActAgent).answer(anyLong(), anyString(), eq("能带猫吗"), anyLong());   // 问规则的那部分要传过去
         verifyNoInteractions(ruleBook);   // ReAct 答出来了，固定流程就不用再查一遍
     }
 
@@ -244,7 +245,7 @@ class AssistantServiceTripTest {
     @Test
     void agentErrorNeverReachesThePassenger() {
         when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.of(FREE));
-        when(reActAgent.answer(anyLong(), anyString(), anyLong()))
+        when(reActAgent.answer(anyLong(), anyString(), any(), anyLong()))
                 .thenThrow(new BizException(ErrorCode.LLM_CIRCUIT_OPEN));
 
         assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).startsWith("现在取消不收费。");
