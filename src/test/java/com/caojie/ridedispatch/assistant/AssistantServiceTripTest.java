@@ -9,6 +9,7 @@ import com.caojie.ridedispatch.assistant.intent.IntentExtractor;
 import com.caojie.ridedispatch.assistant.intent.RideIntent;
 import com.caojie.ridedispatch.assistant.place.PlaceResolver;
 import com.caojie.ridedispatch.assistant.rule.RuleBook;
+import com.caojie.ridedispatch.assistant.rule.RulePassage;
 import com.caojie.ridedispatch.assistant.session.AssistantStore;
 import com.caojie.ridedispatch.assistant.session.Session;
 import com.caojie.ridedispatch.assistant.trace.TraceOutcome;
@@ -67,7 +68,11 @@ class AssistantServiceTripTest {
 
     private void agentAnswers(String text, boolean degraded, String... steps) {
         when(reActAgent.answer(anyLong(), anyString(), anyLong()))
-                .thenReturn(new ReActAgent.Answer(text, degraded, 0, List.of(steps), 2, 100, 10, 5));
+                .thenReturn(new ReActAgent.Answer(text, degraded, 0, List.of(steps), 2, 100, 10, 5, List.of()));
+    }
+
+    private static RulePassage rule(String title, String text) {
+        return new RulePassage(title, text, "平台规则");
     }
 
     private TraceOutcome outcome() {
@@ -146,7 +151,7 @@ class AssistantServiceTripTest {
     @Test
     void askingCancelFeeWithoutOrderGetsTheRule() {
         when(tripQuery.cancelQuote(PASSENGER)).thenReturn(Optional.empty());
-        when(ruleBook.search(anyString())).thenReturn(List.of("取消规则原文"));
+        when(ruleBook.search(anyString())).thenReturn(List.of(rule("取消订单", "取消规则原文")));
 
         assertThat(say(Intent.ASK_CANCEL_FEE, "取消要钱吗", Session.empty()).text()).isEqualTo("取消规则原文");
     }
@@ -164,12 +169,24 @@ class AssistantServiceTripTest {
 
     @Test
     void ruleQuestionIsAnsweredBeforeTheRideGoesOn() {
-        when(ruleBook.search("起步价多少")).thenReturn(List.of("计价规则原文"));
+        when(ruleBook.search("起步价多少")).thenReturn(List.of(rule("快车计价", "计价规则原文"), rule("预估价", "别的")));
 
         AssistantReply reply = say(multi(null, "起步价多少", Intent.CALL_RIDE, Intent.ASK_RULE),
                 "我要叫车，起步价多少", Session.empty());
 
-        assertThat(reply.text()).isEqualTo("计价规则原文\n从哪里出发？");
+        assertThat(reply.text()).isEqualTo("计价规则原文\n从哪里出发？");   // 只给最相关的一条
+        assertThat(reply.sources()).extracting(RulePassage::title).containsExactly("快车计价");
+    }
+
+    @Test
+    void sourcesFromTheAgentReachThePassenger() {
+        when(reActAgent.answer(anyLong(), anyString(), anyLong())).thenReturn(new ReActAgent.Answer(
+                "可以带猫。", false, 0, List.of(), 2, 100, 10, 5, List.of(rule("行李和宠物", "原文"))));
+
+        AssistantReply reply = say(multi(null, "能带猫吗", Intent.ASK_RULE), "能带猫吗", Session.empty());
+
+        assertThat(reply.sources()).extracting(RulePassage::title).containsExactly("行李和宠物");
+        verifyNoInteractions(ruleBook);   // ReAct 答出来了，固定流程就不用再查一遍
     }
 
     @Test

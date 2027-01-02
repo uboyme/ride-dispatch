@@ -145,7 +145,7 @@ class CompareEvalTest {
     private static ReActAgent givesUp() {
         ReActAgent agent = mock(ReActAgent.class);
         when(agent.answer(anyLong(), anyString(), anyLong()))
-                .thenReturn(new ReActAgent.Answer("", true, 0, List.of(), 0, 0, 0, 0));
+                .thenReturn(new ReActAgent.Answer("", true, 0, List.of(), 0, 0, 0, 0, List.of()));
         return agent;
     }
 

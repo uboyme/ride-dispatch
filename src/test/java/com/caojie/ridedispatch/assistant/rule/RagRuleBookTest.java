@@ -42,7 +42,7 @@ class RagRuleBookTest {
 
     @Test
     void usesBm25UntilVectorsAreReady() {
-        assertThat(book.search("可以开发票吗").getFirst()).startsWith("【支付和发票】");
+        assertThat(book.search("可以开发票吗").getFirst().title()).isEqualTo("支付和发票");
         verify(client, never()).embed(anyList());
     }
 
@@ -50,7 +50,8 @@ class RagRuleBookTest {
     void usesRerankOnceReady() {
         book.prepare();
         rerankReturns(new BailianClient.Ranked(0, 0.9));
-        assertThat(book.search("随便问")).singleElement().asString().startsWith("【" + library.chunks().getFirst().doc() + "】");
+        assertThat(book.search("随便问")).singleElement()
+                .extracting(RulePassage::title).isEqualTo(library.chunks().getFirst().doc());
     }
 
     @Test
@@ -58,15 +59,17 @@ class RagRuleBookTest {
         book.prepare();
         // 前两块都来自"取消订单"，只给一篇，而且两节都在里面
         rerankReturns(new BailianClient.Ranked(1, 0.9), new BailianClient.Ranked(2, 0.8));
-        assertThat(book.search("取消订单怎么收费")).singleElement().asString()
+        assertThat(book.search("取消订单怎么收费")).singleElement().extracting(RulePassage::text).asString()
                 .contains("司机接单以后：", "司机到达以后：", "上车以后：");
     }
 
     @Test
     void lawsComeAsOneArticle() {
         // 只用 BM25，用法条的原话去问，一定排第一
-        List<String> found = book.search("不得途中甩客或者故意绕道行驶，不得违规收费");
-        assertThat(found.getFirst()).startsWith("【网约车管理办法 第二十五条").contains("故意绕道行驶").doesNotContain("第二十六条");
+        RulePassage law = book.search("不得途中甩客或者故意绕道行驶，不得违规收费").getFirst();
+        assertThat(law.title()).startsWith("网约车管理办法 第二十五条");
+        assertThat(law.text()).contains("故意绕道行驶").doesNotContain("第二十六条");
+        assertThat(law.source()).contains("2022年11月30日修正");   // 出处带版本，法律会修改
     }
 
     @Test
@@ -80,8 +83,8 @@ class RagRuleBookTest {
     void failureFallsBackToBm25AndStopsTryingForAWhile() {
         book.prepare();
         when(client.embed(anyList())).thenThrow(new IllegalStateException("百炼超时"));
-        assertThat(book.search("可以开发票吗").getFirst()).startsWith("【支付和发票】");
-        assertThat(book.search("可以开发票吗").getFirst()).startsWith("【支付和发票】");
+        assertThat(book.search("可以开发票吗").getFirst().title()).isEqualTo("支付和发票");
+        assertThat(book.search("可以开发票吗").getFirst().title()).isEqualTo("支付和发票");
         verify(client, times(1)).embed(anyList());   // 第二次没有再去试，乘客不用白等
     }
 
