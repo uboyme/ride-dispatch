@@ -57,6 +57,10 @@ class RuleRetrievalEvalTest {
         ways.put("BM25 + 向量 → 重排", new RerankRetriever(both, client));
         ways.put("向量，两个库分开找 → 重排", new RerankRetriever(apart, client));
 
+        // RAG_WAY=向量 → 重排：只测这一种，改完检索后复查用
+        String only = System.getenv("RAG_WAY");
+        if (only != null && !only.isBlank()) ways.keySet().removeIf(name -> !name.equals(only));
+
         StringBuilder table = new StringBuilder(HEAD);
         StringBuilder detail = new StringBuilder();
         ways.forEach((name, way) -> {
@@ -66,6 +70,11 @@ class RuleRetrievalEvalTest {
                     .append("\n\n没有答案的题，第一名得分：").append(rounded(s.topScoreNoAnswer()))
                     .append("\n\n没查全的 ").append(s.misses().size()).append(" 题：\n\n```\n")
                     .append(String.join("\n", s.misses())).append("\n```\n");
+            // 这两题以前查不到客运合同那两条：第八百二十三条（伤亡）、第八百二十四条（随身物品）
+            for (String q : List.of("坐车出了车祸我受伤了，谁赔我", "放在车里的电脑被司机弄坏了，要赔吗")) {
+                table.append("\n").append(name).append("，").append(q).append(" → ")
+                        .append(way.search(q, 3).stream().map(h -> h.chunk().id()).toList()).append("\n");
+            }
         });
         System.out.println(table);
         Files.writeString(Path.of("target", "rag-eval.md"), table.toString() + detail, StandardCharsets.UTF_8);

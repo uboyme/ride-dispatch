@@ -59,4 +59,12 @@ class RuleLibraryTest {
     private static String text(RuleLibrary library, String id) {
         return library.chunks().stream().filter(c -> c.id().equals(id)).findFirst().orElseThrow().text();
     }
+
+    @Test
+    void lawsAreSearchedInPassengersWordsButShownAsWritten() throws IOException {
+        RuleChunk law = RuleCases.library("5.00").chunks().stream()
+                .filter(c -> c.id().startsWith("民法典/第八百二十三条")).findFirst().orElseThrow();
+        assertThat(law.withTitle()).contains("平台和司机", "乘客").doesNotContain("承运人", "旅客");
+        assertThat(law.text()).contains("承运人", "旅客");
+    }
 }
