@@ -22,7 +22,7 @@ public record RideIntent(
         @JsonPropertyDescription("乘客从候选里选了第几个（从 0 开始）；没在选候选、或者对不上任何一个就是 null")
         Integer choice,
 
-        @JsonPropertyDescription("问平台规则的那部分原话；没问规则就是 null")
+        @JsonPropertyDescription("问规则或权益的那部分原话；没问就是 null")
         String ruleQuestion
 ) {
         // 模型给的列表不一定干净，在入口统一整理，后面的代码就不用到处判断：

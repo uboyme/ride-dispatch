@@ -47,9 +47,11 @@ public class AgentTools {
     }
 
     @Tool(name = "search_rules",
-            description = "查平台规则原文：取消费怎么收、没司机接单会怎样、车费怎么算、能不能预约。"
-                    + "问规则或原因时用；问当前这一单现在取消收多少钱，用 get_cancel_fee")
-    public String searchRules(@ToolParam(description = "要查的问题，用乘客的原话") String question) {
+            description = "查规则原文。包括平台规则（取消费、车费、预约、派单、能带什么）"
+                    + "和国家法规（事故赔偿、绕路甩客、司机资格、乘车安全、投诉、个人信息）。"
+                    + "一次只查一件事，乘客问了几件就分几次查。问当前这一单现在取消收多少钱，用 get_cancel_fee")
+    public String searchRules(@ToolParam(description = "要查的一件事，写成一句完整的问题，不要改变乘客的意思")
+                              String question) {
         List<String> found = ruleBook.search(question);
         return found.isEmpty() ? NO_RULE : String.join("\n", found);
     }
