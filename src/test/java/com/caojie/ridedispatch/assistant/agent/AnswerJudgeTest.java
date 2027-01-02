@@ -22,6 +22,7 @@ class AnswerJudgeTest {
         assertThatThrownBy(() -> AnswerJudge.parse("这个回答是对的")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AnswerJudge.parse("{\"correct\":\"基本对\",\"refused\":false,\"unsupported\":[]}"))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> AnswerJudge.parse("{\"reason\":\"标准\"对\"的\"}")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> AnswerJudge.parse("{\"correct\":\"对\"}")).isInstanceOf(IllegalArgumentException.class);
     }
 }

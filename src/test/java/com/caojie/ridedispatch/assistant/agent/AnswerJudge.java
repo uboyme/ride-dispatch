@@ -1,6 +1,7 @@
 package com.caojie.ridedispatch.assistant.agent;
 
 import com.caojie.ridedispatch.assistant.rule.RulePassage;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,7 +52,12 @@ final class AnswerJudge {
     static Verdict parse(String json) {
         int from = json.indexOf('{'), to = json.lastIndexOf('}');   // 有的模型会在外面包一层 ```json
         if (from < 0 || to < from) throw new IllegalArgumentException("裁判没有输出 JSON：" + json);
-        JsonNode n = JsonMapper.builder().build().readTree(json.substring(from, to + 1));
+        JsonNode n;
+        try {
+            n = JsonMapper.builder().build().readTree(json.substring(from, to + 1));
+        } catch (JacksonException e) {
+            throw new IllegalArgumentException("裁判输出的 JSON 不合法：" + json, e);
+        }
         String correct = n.path("correct").asString("");
         if (!LEVELS.contains(correct) || !n.path("refused").isBoolean() || !n.path("unsupported").isArray()) {
             throw new IllegalArgumentException("裁判输出的格式不对：" + json);

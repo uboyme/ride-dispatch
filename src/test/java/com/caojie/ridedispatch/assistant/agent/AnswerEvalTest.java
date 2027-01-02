@@ -12,6 +12,7 @@ import com.caojie.ridedispatch.config.RideDispatchProperties;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.Usage;
@@ -39,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -54,7 +56,7 @@ import static org.mockito.Mockito.when;
 // 两种做法比：RAG（线上的 ReActAgent）和长上下文（不检索，全部规则塞给模型）。模型相同，回答的要求相同。
 // 不经过"判断意图"那一步，那一步有自己的评测。
 // 环境变量：RUN_ANSWER=true 才跑；ANSWER_SET=题目文件名（默认 rule-cases）；JUDGE_MODEL 裁判用的模型；
-// ANSWER_LIMIT=3 只跑前 3 题，先试通再花钱跑全部。
+// ANSWER_LIMIT=3 只跑前 3 题，先试通再花钱跑全部；ANSWER_ARM=RAG 只跑一种做法。
 // 结果写到 target/answer-eval-题目文件名.md，每条回答都在里面，要人工复核
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ride-dispatch.rate-limit.daily-llm-calls=0",
@@ -129,11 +131,15 @@ class AnswerEvalTest {
         List<RulePassage> all = everything();
         String longPrompt = LONG_PROMPT + numbered(all);
 
+        String only = env("ANSWER_ARM", "");
+        List<Arm> arms = Arrays.stream(Arm.values()).filter(a -> only.isEmpty() || a.name().equals(only)).toList();
+
         List<Row> rows = new ArrayList<>();
         llmCircuitBreaker.transitionToDisabledState();   // 偶发超时不能让后面的题全部秒失败
         try (ExecutorService pool = Executors.newFixedThreadPool(PARALLEL)) {
-            List<Future<List<Row>>> jobs = cases.stream().map(c -> pool.submit(() -> List.of(
-                    run(Arm.RAG, c, () -> rag(c)), run(Arm.LONG, c, () -> longContext(c, longPrompt, all))))).toList();
+            List<Future<List<Row>>> jobs = cases.stream().map(c -> pool.submit(() -> arms.stream()
+                    .map(a -> run(a, c, () -> a == Arm.RAG ? ragWithoutFallback(c) : longContext(c, longPrompt, all)))
+                    .toList())).toList();
             for (int i = 0; i < jobs.size(); i++) {
                 rows.addAll(jobs.get(i).get());
                 if ((i + 1) % 10 == 0) System.out.println("完成 " + (i + 1) + " / " + jobs.size() + " 题");
@@ -142,6 +148,7 @@ class AnswerEvalTest {
             llmCircuitBreaker.reset();
         }
         String report = report(cases, rows, all.size());
+        report += "\n向量检索失败、等恢复后重跑了 " + retried.get() + " 次\n";
         System.out.println(report);
         Path file = Path.of("target", "answer-eval-" + SET + ".md");
         Files.createDirectories(file.getParent());
@@ -150,6 +157,29 @@ class AnswerEvalTest {
     }
 
     // ---------------- 两种做法 ----------------
+
+    private final AtomicInteger retried = new AtomicInteger();
+
+    // 中途退回过 BM25 的不算数，等冷却过去重跑。重跑几次还不行就报错，不拿 BM25 的成绩充数
+    private Answered ragWithoutFallback(Case c) {
+        for (int i = 0; i < 5; i++) {
+            long before = RuleBookSetup.skipUntil(ruleBook);
+            long wait = before - System.currentTimeMillis();
+            if (wait > 0) {
+                try {
+                    Thread.sleep(wait + 100);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            before = RuleBookSetup.skipUntil(ruleBook);
+            if (before > System.currentTimeMillis()) continue;      // 刚等完，别的题又失败了
+            Answered a = rag(c);
+            if (RuleBookSetup.skipUntil(ruleBook) == before) return a;
+            retried.incrementAndGet();
+        }
+        throw new IllegalStateException("向量检索一直失败，看日志里的原因");
+    }
 
     private Answered rag(Case c) {
         TripQuery noTrip = mock(TripQuery.class);
@@ -213,7 +243,11 @@ class AnswerEvalTest {
             try {
                 return new Row(arm, c, a, AnswerJudge.parse(say(ask)), null);
             } catch (IllegalArgumentException wrongFormat) {
-                return new Row(arm, c, a, AnswerJudge.parse(say(ask)), null);   // 格式不对再判一次，还不对就记下来
+                // 告诉它哪里不对再判一次：一字不差地重问，多半还是同样的错。还不对就记下来
+                List<Message> again = new ArrayList<>(ask.getInstructions());
+                again.add(new UserMessage("你上次的输出不是合法的 JSON，或者 correct 填了四个以外的值。"
+                        + "重新输出：字符串里不要有换行和英文双引号。"));
+                return new Row(arm, c, a, AnswerJudge.parse(say(new Prompt(again, judge))), null);
             }
         } catch (RuntimeException e) {
             return new Row(arm, c, a, null, "裁判没有判出来：" + e);
