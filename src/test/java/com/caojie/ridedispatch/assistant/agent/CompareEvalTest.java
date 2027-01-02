@@ -144,8 +144,8 @@ class CompareEvalTest {
     // 永远答不出来的 ReAct：这样 AssistantService 就总是退回固定流程的答案，也就是纯工作流
     private static ReActAgent givesUp() {
         ReActAgent agent = mock(ReActAgent.class);
-        when(agent.answer(anyLong(), anyString(), anyLong()))
-                .thenReturn(new ReActAgent.Answer("", true, 0, List.of(), 0, 0, 0, 0));
+        when(agent.answer(anyLong(), anyString(), any(), anyLong()))
+                .thenReturn(new ReActAgent.Answer("", true, 0, List.of(), 0, 0, 0, 0, List.of()));
         return agent;
     }
 
@@ -186,7 +186,7 @@ class CompareEvalTest {
 
     private Run react(Arm arm, CompareCase c, ChatModel model, boolean checkNumbers) {
         ReActAgent.Answer a = new ReActAgent(model, llmGate, scene(c.scene()), ruleBook, props)
-                .answer(1L, c.text(), ReActAgent.TIME_BUDGET_MS, checkNumbers);
+                .answer(1L, c.text(), null, ReActAgent.TIME_BUDGET_MS, checkNumbers);
         boolean unsourced = !a.degraded() && !NumberCheck.grounded(a.text(), c.text(), String.join("\n", a.steps()));
         return new Run(arm, c, a.text(), a.steps(), unsourced, a.degraded(), false, a.rejected(), a.modelCalls(),
                 a.ms(), a.promptTokens(), a.completionTokens());

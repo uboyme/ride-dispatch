@@ -10,6 +10,7 @@ import Xiaopai from '../shared/Xiaopai.vue'
 import ConfirmCard from './ConfirmCard.vue'
 import OrderForm from './OrderForm.vue'
 import HowItWorked from './HowItWorked.vue'
+import RuleSources from './RuleSources.vue'
 
 document.title = '小派叫车'
 
@@ -66,6 +67,8 @@ const line = computed(() => {
 const asked = computed(() => (answering.value && !pending.value && !activeCard.value && !choices.value
   ? messages.value.findLast((m) => m.who === 'me')?.text : ''))
 const shownSteps = computed(() => (answering.value && !pending.value && !asking.value && last.value.steps?.length ? last.value : null))
+
+const shownSources = computed(() => (answering.value && !pending.value && !asking.value && !problem.value && last.value.sources?.length ? last.value : null))
 
 const chips = computed(() => {
   if (asking.value || choices.value || cancelOffer.value || pending.value) return []
@@ -252,6 +255,7 @@ onBeforeUnmount(() => { clearInterval(clock); clearInterval(carTimer); clearTime
             <div class="said">
               <p>{{ m.who === 'bot' ? spoken(m).text : m.text }}</p>
               <p v-if="m.card" class="quote"><b>{{ m.card.from.name }}</b> 到 <b>{{ m.card.to.name }}</b>，{{ Number(m.card.fee) }} 元</p>
+              <RuleSources v-if="m.sources?.length" :sources="m.sources" />
               <HowItWorked v-if="m.steps?.length" :steps="m.steps" :ms="m.ms" />
             </div>
           </div>
@@ -261,6 +265,7 @@ onBeforeUnmount(() => { clearInterval(clock); clearInterval(carTimer); clearTime
       <p v-if="asked && !history" class="asked">你刚才说：{{ asked }}</p>
       <p class="words" :class="{ long: line.text.length > 58 }" aria-live="polite">{{ line.text }}</p>
 
+      <RuleSources v-if="shownSources" :key="shownSources.id" :sources="shownSources.sources" />
       <ConfirmCard v-if="activeCard && !pending" :card="activeCard.card" active :now="now" :busy="busy"
                    @confirm="confirm(activeCard)" @refresh="send('确认，就这趟')" />
       <div v-if="choices" class="choices">

@@ -21,7 +21,10 @@ public class IntentExtractor {
     // 所以回滚到 v4，改由代码兜底（PersonalPlace）。见 BENCHMARK 第十二节
     // v6：在 v4 上加规则 9～11，一句话可以有多个意图，"要取消"和"打听取消费"分开
     // v6b：补全规则 10、11。v6 把"去国贸多少钱"听成问规则，把还没下单时的"算了"听成和叫车无关
-    public static final String PROMPT_VERSION = "intent-v6b";
+    // v7：规则库加了国家法规，"出了车祸谁赔我""车上有充电器吗"却被规则 4 当成和叫车无关，走不到检索。
+    // 把规则 4、11 的范围从"平台规则"放宽到"和坐车有关"
+    // v7b：v7 把"能不能预约"缩写成了"预约"，"能约明天早上的车吗"就被听成要叫车。改回问句的写法
+    public static final String PROMPT_VERSION = "intent-v7b";
 
     private static final String SYSTEM_PROMPT = """
         你是网约车平台的叫车助手，只负责理解乘客这一句话，不负责回答。
@@ -32,7 +35,7 @@ public class IntentExtractor {
         3. 乘客用"我这里""我这儿""当前位置"这类说法指代自己所在的位置时，当作没说出发地，填 null，
            包括"从我这里去国贸"这种句式：from 填 null，to 填"国贸"。系统会再问乘客从哪里出发。
            但"西单这边"这种带了具体地名的，地名照常填。
-        4. 和叫车、订单、平台规则都无关的话，意图填 OTHER。
+        4. 和叫车、坐车、订单都无关的话（闲聊、天气、别的行业的问题），意图填 OTHER。
         5. 如果有"助手刚问的问题"，乘客只说了一个地名时，意图是 CALL_RIDE，把地名填进被问的那个字段。
         6. 如果有"等乘客选择的候选"，乘客是在选其中一个（如"第二个""地铁站那个""大兴的"）时，
            意图是 CALL_RIDE，把序号填进 choice；对不上任何一个就填 null。
@@ -44,9 +47,10 @@ public class IntentExtractor {
            或者又问又要办事时，才填多个。
         10. 不想继续叫车或坐车了（"不坐了""不叫了""帮我取消"），填 CANCEL，还没下单时说的也算；
            "取消要钱吗""现在取消扣多少"只是打听费用，填 ASK_CANCEL_FEE，不要填 CANCEL。
-        11. 问平台规则（怎么计价、能不能预约、没有司机会怎样）填 ASK_RULE，并把问规则的那部分原话
-           填进 ruleQuestion；没问规则时 ruleQuestion 填 null。
-           但问去某个地方要多少钱，是叫车前想先看价：填 CALL_RIDE 并填好地点，不是 ASK_RULE。
+        11. 问和坐车有关的规则或权益，填 ASK_RULE，并把问的那部分原话填进 ruleQuestion；没问时填 null。
+            包括：怎么计价、能不能预约、没有司机会怎样，车上有什么、能带什么，司机的行为合不合规，安全和事故责任，
+            投诉和赔偿，乘客的个人信息。不用管平台有没有这条规则，只要和坐车有关就算。
+            但问去某个地方要多少钱，是叫车前想先看价：填 CALL_RIDE 并填好地点，不是 ASK_RULE。
         """;
 
     private final ChatClient chatClient;

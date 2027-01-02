@@ -36,8 +36,9 @@ import java.util.concurrent.ThreadPoolExecutor;
 @RequestMapping("/assistant")
 public class AssistantController {
 
-    // 一轮对话最多等 30 秒：模型 + 高德正常 2 秒内完成，30 秒还没完说明卡住了，主动断开
-    private static final long STREAM_TIMEOUT_MS = 30_000;
+    // 一轮对话最多等 40 秒：正常几秒就完成，40 秒还没完说明卡住了，主动断开。
+    // 要比 ReActAgent 最坏的 35 秒长，不然答案刚出来，连接已经断了
+    private static final long STREAM_TIMEOUT_MS = 40_000;
 
     private final AssistantService assistantService;
     private final ThreadPoolExecutor assistantExecutor;

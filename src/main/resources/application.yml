@@ -39,7 +39,7 @@ spring:
       base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
       chat:
         model: qwen-plus
-        # 超时和重试按整轮对话的时间预算定（流式对话 30 秒断开）：
+        # 超时和重试按整轮对话的时间预算定（流式对话 40 秒断开）：
         # 实测 P95 约 1.4 秒，8 秒足够；重试 1 次应对偶尔的抖动，再多只会让乘客干等。
         # 默认是 60 秒、重试 3 次，模型一卡就是 4 分钟，助手线程池会被拖垮
         timeout: 8s
@@ -144,8 +144,16 @@ assistant:
   # 8 = 流式对话线程池的最大线程数；按每次约 1.4 秒算，约每秒 5.7 次，远超演示流量
   llm-max-concurrent: 8
   # 名额满了最多等多久：短暂高峰排一下队，持续拥堵就快速失败。
-  # 时间预算：等名额 2 秒 + 模型最坏 17 秒 + 高德最坏约 8 秒 ≈ 27 秒，在流式对话 30 秒以内
+  # 时间预算：等名额 2 秒 + 模型最坏 17 秒 + 高德最坏约 8 秒 ≈ 27 秒，在流式对话 40 秒以内
   llm-acquire-timeout: 2s
+  # 规则检索：把文字变成向量的模型，和聊天用同一个 Key
+  rag:
+    api-key: ${DASHSCOPE_API_KEY:}
+    base-url: https://dashscope.aliyuncs.com
+    embedding-model: text-embedding-v4
+    rerank-model: qwen3-rerank
+    # 查规则只是回答里的一步，等太久不如退回 BM25
+    timeout: 3s
   # qwen-plus 的原价，每百万 token 多少元；看板算花费用。加引号，按字符串读成 BigDecimal，不经过 double
   price:
     input-per-million: "0.8"

@@ -94,3 +94,9 @@ CREATE TABLE IF NOT EXISTS assistant_trace (
   KEY idx_passenger_time (passenger_id, created_at),
   KEY idx_created (created_at)
 ) COMMENT '叫车助手每一轮对话的记录（30 天后删除）';
+
+CREATE TABLE IF NOT EXISTS rule_vector (
+  text_hash  CHAR(32)    PRIMARY KEY COMMENT '模型名 + 规则内容的 MD5。内容或模型变了，指纹就变，自然会重新算',
+  vector     BLOB        NOT NULL COMMENT '1024 个 float，共 4 KB',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+) COMMENT '规则的向量。只是缓存，删光了重启会重新算';

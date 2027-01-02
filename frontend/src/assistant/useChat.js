@@ -31,7 +31,8 @@ export function useChat() {
         pending.value = { text: stage }
       })
       const ms = Math.round(performance.now() - t0)
-      add({ who: 'bot', text: reply.text, choices: reply.choices ?? [], card: reply.card, cancel: reply.cancel, steps, ms })
+      add({ who: 'bot', text: reply.text, choices: reply.choices ?? [], card: reply.card, cancel: reply.cancel,
+        sources: reply.sources ?? [], steps, ms })
     } catch (e) {
       const known = e instanceof ApiError
       if (!known) console.error(e)
