@@ -97,6 +97,7 @@ class AnswerEvalTest {
     private record Row(Arm arm, Case c, Answered a, AnswerJudge.Verdict v, String error) {
         boolean judged() { return v != null; }
         boolean is(String level) { return judged() && v.correct().equals(level); }
+        boolean neverLookedUp() { return arm == Arm.RAG && a != null && a.steps().isEmpty(); }
         boolean madeUp() { return judged() && !v.unsupported().isEmpty(); }
         // 引用的规则里，至少有一条是标准答案所在的那篇或那一条
         boolean citedRight() {
@@ -229,7 +230,7 @@ class AnswerEvalTest {
         long yes = cases.stream().filter(Case::answerable).count(), no = cases.size() - yes;
         StringBuilder sb = new StringBuilder("\n## 回答评测 " + SET + "，" + ReActAgent.PROMPT_VERSION + "，裁判 " + JUDGE_MODEL
                 + "\n\n有答案 " + yes + " 题，没有答案 " + no + " 题，每题 1 次。长上下文一次塞进去 " + passages + " 条\n\n");
-        sb.append("| 做法 | 答对 | 答得不全 | 答错 | 有答案却没答 | 有没依据的话 | 没答案的题说了没有 | 引用到标准原文 | 没判出来 |\n|---|---|---|---|---|---|---|---|---|\n");
+        sb.append("| 做法 | 答对 | 答得不全 | 答错 | 有答案却没答 | 有没依据的话 | 没答案的题说了没有 | 引用到标准原文 | 一次都没查就答 | 没判出来 |\n|---|---|---|---|---|---|---|---|---|---|\n");
         for (Arm arm : Arm.values()) {
             List<Row> rs = rows.stream().filter(r -> r.arm() == arm).toList();
             List<Row> has = rs.stream().filter(r -> r.c().answerable()).toList();
@@ -239,6 +240,7 @@ class AnswerEvalTest {
                     .append(rate(has, r -> r.is("没答"))).append(" | ").append(rate(rs, Row::madeUp)).append(" | ")
                     .append(rate(none, r -> r.judged() && r.v().refused())).append(" | ")
                     .append(rate(has, Row::citedRight)).append(" | ")
+                    .append(arm == Arm.RAG ? rate(rs, Row::neverLookedUp) : "—").append(" | ")
                     .append(rs.stream().filter(r -> !r.judged()).count()).append(" |\n");
         }
         sb.append("\n| 做法 | P50 | P95 | 平均 token 入 / 出 | 每题约（元，原价） |\n|---|---|---|---|---|\n");
@@ -277,6 +279,7 @@ class AnswerEvalTest {
                 if (r.a() != null) {
                     sb.append(r.a().degraded() ? "（降级）" : "").append(r.a().text().replace("\n", " "))
                             .append("\n  - 引用：").append(r.a().cited().stream().map(RulePassage::title).collect(joining("；")));
+                    if (r.neverLookedUp()) sb.append("\n  - 一次都没查");
                     // 每步只留查了什么、查到哪几条，原文太长
                     for (String s : r.a().steps()) sb.append("\n  - 查：").append(s.split(" → ", 2)[0]).append(" → ").append(titles(s));
                 }
