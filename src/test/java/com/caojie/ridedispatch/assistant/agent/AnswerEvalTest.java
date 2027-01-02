@@ -278,8 +278,9 @@ class AnswerEvalTest {
     }
 
     private String original(String id) {
-        return library.chunks().stream().filter(x -> x.id().equals(id)).findFirst()
-                .orElseThrow(() -> new IllegalStateException("标准答案不存在：" + id)).withTitle();
+        RuleChunk c = library.chunks().stream().filter(x -> x.id().equals(id)).findFirst()
+                .orElseThrow(() -> new IllegalStateException("标准答案不存在：" + id));
+        return c.doc() + "｜" + c.section() + "：" + c.text();     // 给裁判看一字不改的原文
     }
 
     // ---------------- 报告 ----------------
