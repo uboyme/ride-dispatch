@@ -48,7 +48,8 @@ import static org.mockito.Mockito.when;
 // 评最终的回答：答对没有、有没有编、规则里没有的有没有硬答。
 // 两种做法比：RAG（线上的 ReActAgent）和长上下文（不检索，全部规则塞给模型）。模型相同，回答的要求相同。
 // 不经过"判断意图"那一步，那一步有自己的评测。
-// 环境变量：RUN_ANSWER=true 才跑；ANSWER_SET=题目文件名（默认 rule-cases）；JUDGE_MODEL 裁判用的模型。
+// 环境变量：RUN_ANSWER=true 才跑；ANSWER_SET=题目文件名（默认 rule-cases）；JUDGE_MODEL 裁判用的模型；
+// ANSWER_LIMIT=3 只跑前 3 题，先试通再花钱跑全部。
 // 结果写到 target/answer-eval-题目文件名.md，每条回答都在里面，要人工复核
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ride-dispatch.rate-limit.daily-llm-calls=0",
@@ -118,7 +119,7 @@ class AnswerEvalTest {
     @Test
     void evaluate() throws Exception {
         RuleBookSetup.ready(ruleBook);
-        List<Case> cases = load();
+        List<Case> cases = load().stream().limit(Integer.parseInt(env("ANSWER_LIMIT", "1000"))).toList();
         cases.forEach(this::gold);   // 标准答案写错了当场报错，别花了钱才发现
         List<RulePassage> all = everything();
         String longPrompt = LONG_PROMPT + numbered(all);
